@@ -1,0 +1,2287 @@
+#include "render_layer.h"
+
+#include <base/dbg.h>
+#include <base/log.h>
+#include <base/mem.h>
+#include <base/str.h>
+#include <base/time.h>
+
+#include <engine/graphics.h>
+#include <engine/map.h>
+#include <engine/shared/config.h>
+#include <engine/storage.h>
+
+#include <game/localization.h>
+#include <game/mapitems.h>
+
+#include <array>
+#include <cmath>
+
+/************************
+ * Render Buffer Helper *
+ ************************/
+class CTexCoords
+{
+public:
+	std::array<uint8_t, 4> m_aTexX;
+	std::array<uint8_t, 4> m_aTexY;
+};
+
+constexpr static CTexCoords CalculateTexCoords(unsigned int Flags)
+{
+	CTexCoords TexCoord;
+	TexCoord.m_aTexX = {0, 1, 1, 0};
+	TexCoord.m_aTexY = {0, 0, 1, 1};
+
+	if(Flags & TILEFLAG_XFLIP)
+		std::rotate(std::begin(TexCoord.m_aTexX), std::begin(TexCoord.m_aTexX) + 2, std::end(TexCoord.m_aTexX));
+
+	if(Flags & TILEFLAG_YFLIP)
+		std::rotate(std::begin(TexCoord.m_aTexY), std::begin(TexCoord.m_aTexY) + 2, std::end(TexCoord.m_aTexY));
+
+	if(Flags & (TILEFLAG_ROTATE >> 1))
+	{
+		std::rotate(std::begin(TexCoord.m_aTexX), std::begin(TexCoord.m_aTexX) + 3, std::end(TexCoord.m_aTexX));
+		std::rotate(std::begin(TexCoord.m_aTexY), std::begin(TexCoord.m_aTexY) + 3, std::end(TexCoord.m_aTexY));
+	}
+	return TexCoord;
+}
+
+template<std::size_t N>
+constexpr static std::array<CTexCoords, N> MakeTexCoordsTable()
+{
+	std::array<CTexCoords, N> aTexCoords = {};
+	for(std::size_t i = 0; i < N; ++i)
+		aTexCoords[i] = CalculateTexCoords(i);
+	return aTexCoords;
+}
+
+constexpr std::array<CTexCoords, 8> TEX_COORDS_TABLE = MakeTexCoordsTable<8>();
+
+static void FillTmpTile(CGraphicTile *pTmpTile, CGraphicTileTextureCoords *pTmpTex, unsigned char Flags, unsigned char Index, int x, int y, const ivec2 &Offset, int Scale)
+{
+	if(pTmpTex)
+	{
+		uint8_t TableFlag = (Flags & (TILEFLAG_XFLIP | TILEFLAG_YFLIP)) + ((Flags & TILEFLAG_ROTATE) >> 1);
+		const auto &aTexX = TEX_COORDS_TABLE[TableFlag].m_aTexX;
+		const auto &aTexY = TEX_COORDS_TABLE[TableFlag].m_aTexY;
+
+		pTmpTex->m_TexCoordTopLeft.x = aTexX[0];
+		pTmpTex->m_TexCoordTopLeft.y = aTexY[0];
+		pTmpTex->m_TexCoordBottomLeft.x = aTexX[3];
+		pTmpTex->m_TexCoordBottomLeft.y = aTexY[3];
+		pTmpTex->m_TexCoordTopRight.x = aTexX[1];
+		pTmpTex->m_TexCoordTopRight.y = aTexY[1];
+		pTmpTex->m_TexCoordBottomRight.x = aTexX[2];
+		pTmpTex->m_TexCoordBottomRight.y = aTexY[2];
+
+		pTmpTex->m_TexCoordTopLeft.z = Index;
+		pTmpTex->m_TexCoordBottomLeft.z = Index;
+		pTmpTex->m_TexCoordTopRight.z = Index;
+		pTmpTex->m_TexCoordBottomRight.z = Index;
+
+		bool HasRotation = (Flags & TILEFLAG_ROTATE) != 0;
+		pTmpTex->m_TexCoordTopLeft.w = HasRotation;
+		pTmpTex->m_TexCoordBottomLeft.w = HasRotation;
+		pTmpTex->m_TexCoordTopRight.w = HasRotation;
+		pTmpTex->m_TexCoordBottomRight.w = HasRotation;
+	}
+
+	vec2 TopLeft(x * Scale + Offset.x, y * Scale + Offset.y);
+	vec2 BottomRight(x * Scale + Scale + Offset.x, y * Scale + Scale + Offset.y);
+	pTmpTile->m_TopLeft = TopLeft;
+	pTmpTile->m_BottomLeft.x = TopLeft.x;
+	pTmpTile->m_BottomLeft.y = BottomRight.y;
+	pTmpTile->m_TopRight.x = BottomRight.x;
+	pTmpTile->m_TopRight.y = TopLeft.y;
+	pTmpTile->m_BottomRight = BottomRight;
+}
+
+static void FillTmpTileSpeedup(CGraphicTile *pTmpTile, CGraphicTileTextureCoords *pTmpTex, unsigned char Flags, int x, int y, const ivec2 &Offset, int Scale, short AngleRotate)
+{
+	int Angle = AngleRotate % 360;
+	FillTmpTile(pTmpTile, pTmpTex, Angle >= 270 ? ROTATION_270 : (Angle >= 180 ? ROTATION_180 : (Angle >= 90 ? ROTATION_90 : 0)), AngleRotate % 90, x, y, Offset, Scale);
+}
+
+static bool AddTile(std::vector<CGraphicTile> &vTmpTiles, std::vector<CGraphicTileTextureCoords> &vTmpTileTexCoords, unsigned char Index, unsigned char Flags, int x, int y, bool DoTextureCoords, bool FillSpeedup = false, int AngleRotate = -1, const ivec2 &Offset = ivec2{0, 0}, int Scale = 32)
+{
+	if(Index <= 0)
+		return false;
+
+	vTmpTiles.emplace_back();
+	CGraphicTile &Tile = vTmpTiles.back();
+	CGraphicTileTextureCoords *pTileTex = nullptr;
+	if(DoTextureCoords)
+	{
+		vTmpTileTexCoords.emplace_back();
+		CGraphicTileTextureCoords &TileTex = vTmpTileTexCoords.back();
+		pTileTex = &TileTex;
+	}
+	if(FillSpeedup)
+		FillTmpTileSpeedup(&Tile, pTileTex, Flags, x, y, Offset, Scale, AngleRotate);
+	else
+		FillTmpTile(&Tile, pTileTex, Flags, Index, x, y, Offset, Scale);
+
+	return true;
+}
+
+class CTmpQuadVertexTextured
+{
+public:
+	float m_X, m_Y, m_CenterX, m_CenterY;
+	unsigned char m_R, m_G, m_B, m_A;
+	float m_U, m_V;
+};
+
+class CTmpQuadVertex
+{
+public:
+	float m_X, m_Y, m_CenterX, m_CenterY;
+	unsigned char m_R, m_G, m_B, m_A;
+};
+
+class CTmpQuad
+{
+public:
+	CTmpQuadVertex m_aVertices[4];
+};
+
+class CTmpQuadTextured
+{
+public:
+	CTmpQuadVertexTextured m_aVertices[4];
+};
+
+bool CRenderLayerTile::CTileLayerVisuals::Init(unsigned int Width, unsigned int Height)
+{
+	m_Width = Width;
+	m_Height = Height;
+	if(Width == 0 || Height == 0)
+		return false;
+	if constexpr(sizeof(unsigned int) >= sizeof(ptrdiff_t))
+		if(Width >= std::numeric_limits<std::ptrdiff_t>::max() || Height >= std::numeric_limits<std::ptrdiff_t>::max())
+			return false;
+
+	m_vTilesOfLayer.resize((size_t)Height * (size_t)Width);
+
+	m_vBorderTop.resize(Width);
+	m_vBorderBottom.resize(Width);
+
+	m_vBorderLeft.resize(Height);
+	m_vBorderRight.resize(Height);
+	return true;
+}
+
+/**************
+ * Base Layer *
+ **************/
+
+CRenderLayer::CRenderLayer(int GroupId, int LayerId, int Flags) :
+	m_GroupId(GroupId), m_LayerId(LayerId), m_Flags(Flags) {}
+
+void CRenderLayer::OnInit(IGraphics *pGraphics, ITextRender *pTextRender, CRenderMap *pRenderMap, std::shared_ptr<CEnvelopeManager> &pEnvelopeManager, IMap *pMap, IMapImages *pMapImages, std::optional<FCallbackLayerInit> &CallbackLayerInitOptional)
+{
+	CRenderComponent::OnInit(pGraphics, pTextRender, pRenderMap);
+	m_pMap = pMap;
+	m_pMapImages = pMapImages;
+	m_InitCallback = CallbackLayerInitOptional;
+	m_pEnvelopeManager = pEnvelopeManager;
+}
+
+void CRenderLayer::UseTexture(IGraphics::CTextureHandle TextureHandle)
+{
+	if(TextureHandle.IsValid())
+		Graphics()->TextureSet(TextureHandle);
+	else
+		Graphics()->TextureClear();
+}
+
+bool CRenderLayer::IsVisibleInClipRegion(const std::optional<CClipRegion> &ClipRegion) const
+{
+	// always show unclipped regions
+	if(!ClipRegion.has_value())
+		return true;
+
+	CScreenRect ScreenRect = Graphics()->GetScreen();
+	float Left = ClipRegion->m_X;
+	float Top = ClipRegion->m_Y;
+	float Right = ClipRegion->m_X + ClipRegion->m_Width;
+	float Bottom = ClipRegion->m_Y + ClipRegion->m_Height;
+
+	return Right >= ScreenRect.m_TopLeft.x && Left <= ScreenRect.m_BottomRight.x && Bottom >= ScreenRect.m_TopLeft.y && Top <= ScreenRect.m_BottomRight.y;
+}
+
+void CRenderLayer::InitCallback() const
+{
+	if(m_InitCallback.has_value())
+	{
+		(*m_InitCallback)(m_GroupId, m_LayerId);
+	}
+}
+
+/**************
+ * Group *
+ **************/
+
+CRenderLayerGroup::CRenderLayerGroup(int GroupId, CMapItemGroup *pGroup) :
+	CRenderLayer(GroupId, 0, 0), m_pGroup(pGroup) {}
+
+bool CRenderLayerGroup::DoRender(const CRenderLayerParams &Params)
+{
+	// bestclient: the minimap renders the map design into a clipped rectangle
+	if(Params.m_OuterClip)
+		Graphics()->ClipEnable(Params.m_aOuterClip[0], Params.m_aOuterClip[1], Params.m_aOuterClip[2], Params.m_aOuterClip[3]);
+	if(!g_Config.m_GfxNoclip || Params.m_RenderType == ERenderType::RENDERTYPE_FULL_DESIGN)
+	{
+		if(!Params.m_OuterClip)
+			Graphics()->ClipDisable();
+		if(m_pGroup->m_Version >= 2 && m_pGroup->m_UseClipping)
+		{
+			// set clipping
+			Graphics()->MapScreenToInterface(Params.m_Center.x, Params.m_Center.y, Params.m_Zoom);
+
+			CScreenRect ScreenRect = Graphics()->GetScreen();
+			float ScreenWidth = ScreenRect.Width();
+			float ScreenHeight = ScreenRect.Height();
+			float Left = m_pGroup->m_ClipX - ScreenRect.m_TopLeft.x;
+			float Top = m_pGroup->m_ClipY - ScreenRect.m_TopLeft.y;
+			float Right = m_pGroup->m_ClipX + m_pGroup->m_ClipW - ScreenRect.m_TopLeft.x;
+			float Bottom = m_pGroup->m_ClipY + m_pGroup->m_ClipH - ScreenRect.m_TopLeft.y;
+
+			if(Right < 0.0f || Left > ScreenWidth || Bottom < 0.0f || Top > ScreenHeight)
+				return false;
+
+			// Render debug before enabling the clip
+			if(Params.m_DebugRenderGroupClips)
+			{
+				char aDebugText[32];
+				str_format(aDebugText, sizeof(aDebugText), "Group %d", m_GroupId);
+				RenderMap()->RenderDebugClip(m_pGroup->m_ClipX, m_pGroup->m_ClipY, m_pGroup->m_ClipW, m_pGroup->m_ClipH, ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f), Params.m_Zoom, aDebugText);
+			}
+
+			int ClipX = (int)std::round(Left * Graphics()->ScreenWidth() / ScreenWidth);
+			int ClipY = (int)std::round(Top * Graphics()->ScreenHeight() / ScreenHeight);
+			int ClipR = (int)std::round(Right * Graphics()->ScreenWidth() / ScreenWidth);
+			int ClipB = (int)std::round(Bottom * Graphics()->ScreenHeight() / ScreenHeight);
+			// bestclient: stay inside the minimap rectangle
+			if(Params.m_OuterClip)
+			{
+				ClipX = std::max(ClipX, Params.m_aOuterClip[0]);
+				ClipY = std::max(ClipY, Params.m_aOuterClip[1]);
+				ClipR = std::min(ClipR, Params.m_aOuterClip[0] + Params.m_aOuterClip[2]);
+				ClipB = std::min(ClipB, Params.m_aOuterClip[1] + Params.m_aOuterClip[3]);
+				if(ClipR <= ClipX || ClipB <= ClipY)
+					return false;
+			}
+
+			Graphics()->ClipEnable(
+				ClipX,
+				ClipY,
+				ClipR - ClipX,
+				ClipB - ClipY);
+		}
+	}
+	return true;
+}
+
+void CRenderLayerGroup::InitCallback() const
+{
+	if(m_InitCallback.has_value())
+	{
+		// Report layer 0, even if this is not a layer so the loading bar is monotone
+		(*m_InitCallback)(m_GroupId, 0);
+	}
+}
+
+void CRenderLayerGroup::Init()
+{
+	InitCallback();
+}
+
+void CRenderLayerGroup::Render(const CRenderLayerParams &Params)
+{
+	int ParallaxZoom = std::clamp(std::max(m_pGroup->m_ParallaxX, m_pGroup->m_ParallaxY), 0, 100);
+	CScreenRect ScreenRect = Graphics()->MapScreenToWorld(Params.m_Center.x, Params.m_Center.y, m_pGroup->m_ParallaxX, m_pGroup->m_ParallaxY, (float)ParallaxZoom,
+		m_pGroup->m_OffsetX, m_pGroup->m_OffsetY, Graphics()->ScreenAspect(), Params.m_Zoom);
+	Graphics()->MapScreen(ScreenRect);
+}
+
+/**************
+ * Tile Layer *
+ **************/
+
+CRenderLayerTile::CRenderLayerTile(int GroupId, int LayerId, int Flags, CMapItemLayerTilemap *pLayerTilemap) :
+	CRenderLayer(GroupId, LayerId, Flags)
+{
+	m_pLayerTilemap = pLayerTilemap;
+	m_Color = ColorRGBA(m_pLayerTilemap->m_Color.r / 255.0f, m_pLayerTilemap->m_Color.g / 255.0f, m_pLayerTilemap->m_Color.b / 255.0f, pLayerTilemap->m_Color.a / 255.0f);
+	m_pTiles = nullptr;
+}
+
+void CRenderLayerTile::RenderTileLayer(const ColorRGBA &Color, const CRenderLayerParams &Params, CTileLayerVisuals *pTileLayerVisuals)
+{
+	CTileLayerVisuals &Visuals = pTileLayerVisuals ? *pTileLayerVisuals : m_VisualTiles.value();
+	if(Visuals.m_BufferContainerIndex == -1)
+		return; // no visuals were created
+
+	CScreenRect ScreenRect = Graphics()->GetScreen();
+
+	int ScreenRectY0 = std::floor(ScreenRect.m_TopLeft.y / 32);
+	int ScreenRectX0 = std::floor(ScreenRect.m_TopLeft.x / 32);
+	int ScreenRectY1 = std::ceil(ScreenRect.m_BottomRight.y / 32);
+	int ScreenRectX1 = std::ceil(ScreenRect.m_BottomRight.x / 32);
+	if(m_pEntityRegions && m_RoundingPercent > 0 && !pTileLayerVisuals)
+	{
+		--ScreenRectX0;
+		--ScreenRectY0;
+		++ScreenRectX1;
+		++ScreenRectY1;
+	}
+
+	if(IsVisibleInClipRegion(m_LayerClip))
+	{
+		size_t X0 = std::max(ScreenRectX0, 0);
+		size_t X1 = std::clamp(ScreenRectX1, 0, (int)Visuals.m_Width);
+
+		size_t Y0 = std::max(ScreenRectY0, 0);
+		size_t Y1 = std::clamp(ScreenRectY1, 0, (int)Visuals.m_Height);
+
+		// make sure we have any width and height
+		if(X0 < X1 && Y0 < Y1)
+		{
+			// render all visible rows directly, because their start and end are are not offscreen
+			if(X0 == 0 && X1 == (size_t)Visuals.m_Width)
+			{
+				size_t StartIndex = Y0 * Visuals.m_Width;
+				size_t EndIndex = Y1 * Visuals.m_Width - 1;
+				const auto &Start = Visuals.m_vTilesOfLayer[StartIndex];
+				const auto &End = Visuals.m_vTilesOfLayer[EndIndex];
+				dbg_assert(End.IndexBufferByteOffset() >= Start.IndexBufferByteOffset(), "Tile offsets are not monotone.");
+				unsigned int NumVertices = ((End.IndexBufferByteOffset() - Start.IndexBufferByteOffset()) / sizeof(unsigned int)) + End.QuadCount() * 6u;
+
+				if(NumVertices)
+				{
+					offset_ptr_size ByteOffset = (offset_ptr_size)Start.IndexBufferByteOffset();
+					Graphics()->RenderTileLayer(Visuals.m_BufferContainerIndex, Color, &ByteOffset, &NumVertices, 1);
+				}
+			}
+			// render slices of rows
+			else
+			{
+				// create the indice buffers we want to draw
+				std::vector<char *> vpIndexOffsets;
+				std::vector<unsigned int> vDrawCounts;
+
+				unsigned long long Reserve = Y1 - Y0 + 1;
+
+				vpIndexOffsets.reserve(Reserve);
+				vDrawCounts.reserve(Reserve);
+				for(size_t RowIndex = Y0; RowIndex < Y1; ++RowIndex)
+				{
+					size_t StartIndex = RowIndex * Visuals.m_Width + X0;
+					size_t EndIndex = RowIndex * Visuals.m_Width + (X1 - 1);
+					const auto &Start = Visuals.m_vTilesOfLayer[StartIndex];
+					const auto &End = Visuals.m_vTilesOfLayer[EndIndex];
+					dbg_assert(End.IndexBufferByteOffset() >= Start.IndexBufferByteOffset(), "Tile offsets are not monotone.");
+					unsigned int NumVertices = ((End.IndexBufferByteOffset() - Start.IndexBufferByteOffset()) / sizeof(unsigned int)) + End.QuadCount() * 6u;
+
+					if(NumVertices)
+					{
+						vpIndexOffsets.push_back((offset_ptr_size)Start.IndexBufferByteOffset());
+						vDrawCounts.push_back(NumVertices);
+					}
+				}
+
+				if(!vpIndexOffsets.empty())
+				{
+					Graphics()->RenderTileLayer(Visuals.m_BufferContainerIndex, Color, vpIndexOffsets.data(), vDrawCounts.data(), vpIndexOffsets.size());
+				}
+			}
+		}
+	}
+
+	if(Params.m_RenderTileBorder && (ScreenRectX1 > (int)Visuals.m_Width || ScreenRectY1 > (int)Visuals.m_Height || ScreenRectX0 < 0 || ScreenRectY0 < 0))
+	{
+		RenderTileBorder(Color, ScreenRectX0, ScreenRectY0, ScreenRectX1, ScreenRectY1, &Visuals);
+	}
+}
+
+void CRenderLayerTile::RenderTileBorder(const ColorRGBA &Color, int BorderX0, int BorderY0, int BorderX1, int BorderY1, CTileLayerVisuals *pTileLayerVisuals)
+{
+	CTileLayerVisuals &Visuals = *pTileLayerVisuals;
+
+	int Y0 = std::max(0, BorderY0);
+	int X0 = std::max(0, BorderX0);
+	int Y1 = std::min((int)Visuals.m_Height, BorderY1);
+	int X1 = std::min((int)Visuals.m_Width, BorderX1);
+
+	// corners
+	auto DrawCorner = [&](vec2 Offset, vec2 Scale, CTileLayerVisuals::CTileVisual &Visual) {
+		Offset *= 32.0f;
+		Graphics()->RenderBorderTiles(Visuals.m_BufferContainerIndex, Color, (offset_ptr_size)Visual.IndexBufferByteOffset(), Offset, Scale, 1);
+	};
+
+	if(BorderX0 < 0)
+	{
+		// Draw corners on left side
+		if(BorderY0 < 0 && Visuals.m_BorderTopLeft.DoDraw())
+		{
+			DrawCorner(
+				vec2(0, 0),
+				vec2(std::abs(BorderX0), std::abs(BorderY0)),
+				Visuals.m_BorderTopLeft);
+		}
+		if(BorderY1 > (int)Visuals.m_Height && Visuals.m_BorderBottomLeft.DoDraw())
+		{
+			DrawCorner(
+				vec2(0, Visuals.m_Height),
+				vec2(std::abs(BorderX0), BorderY1 - Visuals.m_Height),
+				Visuals.m_BorderBottomLeft);
+		}
+	}
+	if(BorderX1 > (int)Visuals.m_Width)
+	{
+		// Draw corners on right side
+		if(BorderY0 < 0 && Visuals.m_BorderTopRight.DoDraw())
+		{
+			DrawCorner(
+				vec2(Visuals.m_Width, 0),
+				vec2(BorderX1 - Visuals.m_Width, std::abs(BorderY0)),
+				Visuals.m_BorderTopRight);
+		}
+		if(BorderY1 > (int)Visuals.m_Height && Visuals.m_BorderBottomRight.DoDraw())
+		{
+			DrawCorner(
+				vec2(Visuals.m_Width, Visuals.m_Height),
+				vec2(BorderX1 - Visuals.m_Width, BorderY1 - Visuals.m_Height),
+				Visuals.m_BorderBottomRight);
+		}
+	}
+
+	// borders
+	auto DrawBorder = [&](vec2 Offset, vec2 Scale, CTileLayerVisuals::CTileVisual &StartVisual, CTileLayerVisuals::CTileVisual &EndVisual) {
+		unsigned int DrawNum = ((EndVisual.IndexBufferByteOffset() - StartVisual.IndexBufferByteOffset()) / (sizeof(unsigned int) * 6)) + EndVisual.QuadCount();
+		offset_ptr_size pOffset = (offset_ptr_size)StartVisual.IndexBufferByteOffset();
+		Offset *= 32.0f;
+		Graphics()->RenderBorderTiles(Visuals.m_BufferContainerIndex, Color, pOffset, Offset, Scale, DrawNum);
+	};
+
+	if(Y0 < (int)Visuals.m_Height && Y1 > 0)
+	{
+		if(BorderX1 > (int)Visuals.m_Width)
+		{
+			// Draw right border
+			DrawBorder(
+				vec2(Visuals.m_Width, 0),
+				vec2(BorderX1 - Visuals.m_Width, 1.f),
+				Visuals.m_vBorderRight[Y0], Visuals.m_vBorderRight[Y1 - 1]);
+		}
+		if(BorderX0 < 0)
+		{
+			// Draw left border
+			DrawBorder(
+				vec2(0, 0),
+				vec2(std::abs(BorderX0), 1),
+				Visuals.m_vBorderLeft[Y0], Visuals.m_vBorderLeft[Y1 - 1]);
+		}
+	}
+
+	if(X0 < (int)Visuals.m_Width && X1 > 0)
+	{
+		if(BorderY0 < 0)
+		{
+			// Draw top border
+			DrawBorder(
+				vec2(0, 0),
+				vec2(1, std::abs(BorderY0)),
+				Visuals.m_vBorderTop[X0], Visuals.m_vBorderTop[X1 - 1]);
+		}
+		if(BorderY1 > (int)Visuals.m_Height)
+		{
+			// Draw bottom border
+			DrawBorder(
+				vec2(0, Visuals.m_Height),
+				vec2(1, BorderY1 - Visuals.m_Height),
+				Visuals.m_vBorderBottom[X0], Visuals.m_vBorderBottom[X1 - 1]);
+		}
+	}
+}
+
+void CRenderLayerTile::RenderKillTileBorder(const ColorRGBA &Color)
+{
+	CTileLayerVisuals &Visuals = m_VisualTiles.value();
+	if(Visuals.m_BufferContainerIndex == -1)
+		return; // no visuals were created
+
+	CScreenRect ScreenRect = Graphics()->GetScreen();
+
+	int BorderY0 = std::floor(ScreenRect.m_TopLeft.y / 32);
+	int BorderX0 = std::floor(ScreenRect.m_TopLeft.x / 32);
+	int BorderY1 = std::ceil(ScreenRect.m_BottomRight.y / 32);
+	int BorderX1 = std::ceil(ScreenRect.m_BottomRight.x / 32);
+
+	if(BorderX0 >= -BorderRenderDistance && BorderY0 >= -BorderRenderDistance && BorderX1 <= (int)Visuals.m_Width + BorderRenderDistance && BorderY1 <= (int)Visuals.m_Height + BorderRenderDistance)
+		return;
+	if(!Visuals.m_BorderKillTile.DoDraw())
+		return;
+
+	BorderX0 = std::clamp(BorderX0, -300, (int)Visuals.m_Width + 299);
+	BorderY0 = std::clamp(BorderY0, -300, (int)Visuals.m_Height + 299);
+	BorderX1 = std::clamp(BorderX1, -300, (int)Visuals.m_Width + 299);
+	BorderY1 = std::clamp(BorderY1, -300, (int)Visuals.m_Height + 299);
+
+	auto DrawKillBorder = [&](vec2 Offset, vec2 Scale) {
+		offset_ptr_size pOffset = (offset_ptr_size)Visuals.m_BorderKillTile.IndexBufferByteOffset();
+		Offset *= 32.0f;
+		Graphics()->RenderBorderTiles(Visuals.m_BufferContainerIndex, Color, pOffset, Offset, Scale, 1);
+	};
+
+	// Draw left kill tile border
+	if(BorderX0 < -BorderRenderDistance)
+	{
+		DrawKillBorder(
+			vec2(BorderX0, BorderY0),
+			vec2(-BorderRenderDistance - BorderX0, BorderY1 - BorderY0));
+	}
+	// Draw top kill tile border
+	if(BorderY0 < -BorderRenderDistance)
+	{
+		DrawKillBorder(
+			vec2(std::max(BorderX0, -BorderRenderDistance), BorderY0),
+			vec2(std::min(BorderX1, (int)Visuals.m_Width + BorderRenderDistance) - std::max(BorderX0, -BorderRenderDistance), -BorderRenderDistance - BorderY0));
+	}
+	// Draw right kill tile border
+	if(BorderX1 > (int)Visuals.m_Width + BorderRenderDistance)
+	{
+		DrawKillBorder(
+			vec2(Visuals.m_Width + BorderRenderDistance, BorderY0),
+			vec2(BorderX1 - (Visuals.m_Width + BorderRenderDistance), BorderY1 - BorderY0));
+	}
+	// Draw bottom kill tile border
+	if(BorderY1 > (int)Visuals.m_Height + BorderRenderDistance)
+	{
+		DrawKillBorder(
+			vec2(std::max(BorderX0, -BorderRenderDistance), Visuals.m_Height + BorderRenderDistance),
+			vec2(std::min(BorderX1, (int)Visuals.m_Width + BorderRenderDistance) - std::max(BorderX0, -BorderRenderDistance), BorderY1 - (Visuals.m_Height + BorderRenderDistance)));
+	}
+}
+
+ColorRGBA CRenderLayerTile::GetRenderColor(const CRenderLayerParams &Params) const
+{
+	ColorRGBA Color = m_Color;
+	if(Params.m_EntityOverlayVal && Params.m_RenderType != ERenderType::RENDERTYPE_BACKGROUND_FORCE)
+		Color.a *= (100 - Params.m_EntityOverlayVal) / 100.0f;
+
+	ColorRGBA ColorEnv = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
+	m_pEnvelopeManager->EnvelopeEval()->EnvelopeEval(m_pLayerTilemap->m_ColorEnvOffset, m_pLayerTilemap->m_ColorEnv, ColorEnv, 4);
+	Color = Color.Multiply(ColorEnv);
+	Color.a *= Params.m_ExtraAlpha; // bestclient
+	return Color;
+}
+
+void CRenderLayerTile::UpdateRounding()
+{
+	if(!m_pEntityRegions)
+		return;
+	const CScreenRect ScreenRect = Graphics()->GetScreen();
+	const int Percent = g_Config.m_BcEntitiesRounding;
+	const int Mode = g_Config.m_BcEntitiesRoundingMode;
+	const int Steps = RoundedTiles::Detail(Percent * 0.16f, Graphics()->ScreenWidth() / std::max(1.0f, ScreenRect.Width()));
+	const bool GeometryChanged = Percent != m_RoundingPercent || Mode != m_RoundingMode;
+	// The legacy freeze rounding bakes atlas variant indices into the tile
+	// buffer at upload time. Without a rebuild, changing fc_freeze_rounding
+	// either has no effect or leaves the buffer pointing at emptied variants.
+	const int LegacySignature = LegacyFreezeSignature();
+	const bool LegacyChanged = LegacySignature != m_UploadedLegacyFreezeSignature;
+	if(!GeometryChanged && Steps == m_RoundingSteps && !LegacyChanged)
+		return;
+	const bool WasRounded = m_RoundingPercent > 0;
+	m_RoundingPercent = Percent;
+	m_RoundingMode = Mode;
+	m_RoundingSteps = Steps;
+	m_UploadedLegacyFreezeSignature = LegacySignature;
+	m_RoundedShapes.clear();
+	// The map-wide buffer uses a fixed sufficient detail for ordinary zoom.
+	// Zoom-only LOD changes must not synchronously re-upload every map tile.
+	if(Graphics()->IsTileBufferingEnabled() && (LegacyChanged || (GeometryChanged && (WasRounded || Percent > 0))))
+	{
+		if(m_VisualTiles)
+			m_VisualTiles->Unload();
+		// Runtime updates must not draw the loading menu or change its projection.
+		auto LoadingCallback = std::move(m_InitCallback);
+		m_InitCallback.reset();
+		m_BuildingRoundingBuffer = true;
+		UploadTileData(m_VisualTiles, 0, false, m_RoundingGame);
+		ReuploadRoundedOverlays();
+		m_BuildingRoundingBuffer = false;
+		m_InitCallback = std::move(LoadingCallback);
+		Graphics()->MapScreen(ScreenRect);
+	}
+}
+
+const RoundedTiles::CShape *CRenderLayerTile::RoundedShape(int X, int Y, int Index)
+{
+	if(!m_pEntityRegions || m_RoundingPercent <= 0 || !Index)
+		return nullptr;
+	// A front-layer through tile and the game tile beneath it share a mesh.
+	if(!m_pEntityRegions->ShouldRoundTile(X, Y, m_RoundingLayer, Index))
+		return nullptr;
+	const int Type = m_pEntityRegions->Get(X, Y);
+	if(!Type)
+		return nullptr;
+	const unsigned Mask = m_pEntityRegions->Mask(X, Y, Type);
+	const unsigned Blockers = m_pEntityRegions->BlockerMask(X, Y, Type);
+	const unsigned Transition = m_pEntityRegions->TransitionCorners(X, Y);
+	if(Mask == 255)
+		return nullptr;
+	const int Steps = m_BuildingRoundingBuffer ? BufferedRoundingSteps : m_RoundingSteps;
+	const uint64_t Key = uint64_t(Mask) | (uint64_t(Blockers) << 8) | (uint64_t(Steps) << 16) | (uint64_t(Transition) << 23);
+	auto It = m_RoundedShapes.find(Key);
+	if(It == m_RoundedShapes.end())
+		It = m_RoundedShapes.emplace(Key, RoundedTiles::Build(Mask, m_RoundingPercent * 0.16f, m_RoundingMode, Steps, Blockers, Transition)).first;
+	return &It->second;
+}
+
+float CRenderLayerTile::RoundedOverlayScale(int X, int Y) const
+{
+	if(!m_pEntityRegions || m_RoundingPercent <= 0 || m_RoundingMode == 1)
+		return 1.0f;
+	const int Type = m_pEntityRegions->Get(X, Y);
+	if(Type != CEntityRegions::TELE && Type != CEntityRegions::SWITCH)
+		return 1.0f;
+	// A text size chosen per tile makes a number in the middle of a teleporter
+	// region much larger than the same number on its rounded end. Use one size
+	// for the whole region so labels stay consistent as the contour bends.
+	return 1.0f - (1.0f - std::sqrt(0.5f)) * (m_RoundingPercent / 100.0f);
+}
+
+void CRenderLayerTile::RenderRoundedTiles(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	const CScreenRect ScreenRect = Graphics()->GetScreen();
+	float X0 = ScreenRect.m_TopLeft.x, Y0 = ScreenRect.m_TopLeft.y;
+	float X1 = ScreenRect.m_BottomRight.x, Y1 = ScreenRect.m_BottomRight.y;
+	const int W = m_pLayerTilemap->m_Width, H = m_pLayerTilemap->m_Height;
+	const bool Arrays = Graphics()->HasTextureArraysSupport();
+	const float Pixels = 32.0f * Graphics()->ScreenWidth() / std::max(1.0f, X1 - X0);
+	const float Inset = std::clamp(1.25f / std::max(1.0f, Pixels), 0.0f, 0.49f);
+	const RoundedTiles::CShape Square = RoundedTiles::Build(255, 0, 0, 2);
+	if(Params.m_FpsFogEnabled && Params.m_FpsFogCullMapTiles && Params.m_FpsFogHalfW > 0.0f && Params.m_FpsFogHalfH > 0.0f)
+	{
+		const vec2 Center((X0 + X1) * 0.5f, (Y0 + Y1) * 0.5f);
+		const vec2 Half(Params.m_FpsFogHalfW, Params.m_FpsFogHalfH);
+		if(Half.x > 0 && Half.y > 0)
+		{
+			X0 = std::max(X0, Center.x - Half.x);
+			Y0 = std::max(Y0, Center.y - Half.y);
+			X1 = std::min(X1, Center.x + Half.x);
+			Y1 = std::min(Y1, Center.y + Half.y);
+		}
+	}
+	if(Arrays)
+		Graphics()->QuadsTex3DBegin();
+	else
+		Graphics()->QuadsBegin();
+	Graphics()->SetColor(Color);
+	for(int Y = (int)std::floor(Y0 / 32) - 1; Y <= (int)std::ceil(Y1 / 32); ++Y)
+		for(int X = (int)std::floor(X0 / 32) - 1; X <= (int)std::ceil(X1 / 32); ++X)
+		{
+			if(!Params.m_RenderTileBorder && (X < 0 || Y < 0 || X >= W || Y >= H))
+				continue;
+			unsigned char Index = 0, Flags = 0;
+			int Angle = -1;
+			const int MX = std::clamp(X, 0, W - 1), MY = std::clamp(Y, 0, H - 1);
+			GetTileData(&Index, &Flags, &Angle, MX, MY, 0);
+			if(!Index)
+				continue;
+			const auto *pShape = X == MX && Y == MY ? RoundedShape(X, Y, Index) : nullptr;
+			if(!pShape)
+				pShape = &Square;
+			const bool ThroughArtwork = m_RoundingLayer == 1 && CEntityRegions::IsThrough(Index);
+			const unsigned TableFlag = (Flags & (TILEFLAG_XFLIP | TILEFLAG_YFLIP)) + ((Flags & TILEFLAG_ROTATE) >> 1);
+			const auto &T = TEX_COORDS_TABLE[TableFlag];
+			for(const auto &Q : pShape->m_vQuads)
+			{
+				vec2 UV[4];
+				for(int K = 0; K < 4; ++K)
+				{
+					// Array/volume samplers clamp extrapolated corner UVs per fragment.
+					// The atlas fallback cannot do that without sampling adjacent tiles.
+					const vec2 SourceUv = RoundedTiles::SampleUv(Q, K, ThroughArtwork);
+					const vec2 SampleUv = Arrays ? SourceUv : vec2(std::clamp(SourceUv.x, 0.0f, 1.0f), std::clamp(SourceUv.y, 0.0f, 1.0f));
+					UV[K] = RoundedTiles::Bilinear({vec2(T.m_aTexX[0], T.m_aTexY[0]), vec2(T.m_aTexX[1], T.m_aTexY[1]), vec2(T.m_aTexX[2], T.m_aTexY[2]), vec2(T.m_aTexX[3], T.m_aTexY[3])}, SampleUv.x, SampleUv.y);
+					if(!Arrays)
+						UV[K] = (vec2(Index % 16, Index / 16) + vec2(Inset, Inset) + UV[K] * (1 - 2 * Inset)) / 16.0f;
+				}
+				Graphics()->QuadsSetSubsetFree(UV[0].x, UV[0].y, UV[1].x, UV[1].y, UV[3].x, UV[3].y, UV[2].x, UV[2].y, Arrays ? Index : -1);
+				const vec2 Offset(X * 32.0f, Y * 32.0f);
+				const IGraphics::CFreeformItem Item(Q.m_Pos[0] + Offset, Q.m_Pos[1] + Offset, Q.m_Pos[3] + Offset, Q.m_Pos[2] + Offset);
+				if(Arrays)
+					Graphics()->QuadsTex3DDrawFreeform(&Item, 1);
+				else
+					Graphics()->QuadsDrawFreeform(&Item, 1);
+			}
+		}
+	if(Arrays)
+		Graphics()->QuadsTex3DEnd();
+	else
+		Graphics()->QuadsEnd();
+}
+
+void CRenderLayerTile::Render(const CRenderLayerParams &Params)
+{
+	UpdateRounding();
+	UseTexture(GetTexture());
+	ColorRGBA Color = GetRenderColor(Params);
+	const bool Buffered = Graphics()->IsTileBufferingEnabled() && Params.m_TileAndQuadBuffering;
+	const bool DynamicRounded = m_pEntityRegions && m_RoundingPercent > 0 && (!Buffered || m_RoundingSteps > BufferedRoundingSteps);
+	if(Buffered && !DynamicRounded)
+	{
+		RenderTileLayerWithTileBuffer(Color, Params);
+	}
+	else
+	{
+		if(DynamicRounded)
+		{
+			Graphics()->BlendNormal();
+			if(m_RoundingGame && Params.m_RenderTileBorder)
+				RenderMap()->RenderTileRectangle(-BorderRenderDistance, -BorderRenderDistance, m_pLayerTilemap->m_Width + 2 * BorderRenderDistance, m_pLayerTilemap->m_Height + 2 * BorderRenderDistance,
+					TILE_AIR, TILE_DEATH, 32.0f, Color.Multiply(static_cast<CRenderLayerEntityGame *>(this)->GetDeathBorderColor()), TILERENDERFLAG_EXTEND | LAYERRENDERFLAG_TRANSPARENT);
+			RenderRoundedTiles(Color, Params);
+			if(m_RoundingTele)
+				RenderMap()->RenderTeleOverlay(GetData<CTeleTile>(), m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f,
+					(Params.m_RenderText ? OVERLAYRENDERFLAG_TEXT : 0) | (Params.m_RenderInvalidTiles ? OVERLAYRENDERFLAG_EDITOR : 0), Color.a,
+					[this](int X, int Y) { return RoundedOverlayScale(X, Y); });
+			else if(m_RoundingSwitch)
+				RenderMap()->RenderSwitchOverlay(GetData<CSwitchTile>(), m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f,
+					(Params.m_RenderText ? OVERLAYRENDERFLAG_TEXT : 0) | (Params.m_RenderInvalidTiles ? OVERLAYRENDERFLAG_EDITOR : 0), Color.a,
+					[this](int X, int Y) { return RoundedOverlayScale(X, Y); });
+		}
+		else
+			RenderTileLayerNoTileBuffer(Color, Params);
+	}
+
+	if(Params.m_DebugRenderTileClips && m_LayerClip.has_value())
+	{
+		const CClipRegion &Clip = m_LayerClip.value();
+		char aDebugText[32];
+		str_format(aDebugText, sizeof(aDebugText), "Group %d LayerId %d", m_GroupId, m_LayerId);
+		RenderMap()->RenderDebugClip(Clip.m_X, Clip.m_Y, Clip.m_Width, Clip.m_Height, ColorRGBA(1.0f, 0.5f, 0.0f, 1.0f), Params.m_Zoom, aDebugText);
+	}
+}
+
+bool CRenderLayerTile::DoRender(const CRenderLayerParams &Params)
+{
+	// skip rendering if we render background force, but deactivated tile layer and want to render a tilelayer
+	if(!g_Config.m_ClBackgroundShowTilesLayers && Params.m_RenderType == ERenderType::RENDERTYPE_BACKGROUND_FORCE)
+		return false;
+
+	// skip rendering anything but entities if we only want to render entities
+	if(Params.m_EntityOverlayVal == 100 && Params.m_RenderType != ERenderType::RENDERTYPE_BACKGROUND_FORCE)
+		return false;
+
+	// skip rendering if detail layers if not wanted
+	if(m_Flags & LAYERFLAG_DETAIL && !g_Config.m_GfxHighDetail && Params.m_RenderType != ERenderType::RENDERTYPE_FULL_DESIGN) // detail but no details
+		return false;
+	return true;
+}
+
+void CRenderLayerTile::RenderTileLayerWithTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	RenderTileLayer(Color, Params);
+}
+
+void CRenderLayerTile::RenderTileLayerNoTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	CTile *pTiles = const_cast<CTile *>(NoBufferTiles());
+	Graphics()->BlendNone();
+	RenderMap()->RenderTilemap(pTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_OPAQUE);
+	Graphics()->BlendNormal();
+	RenderMap()->RenderTilemap(pTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_TRANSPARENT);
+}
+
+void CRenderLayerTile::Init()
+{
+	InitCallback();
+	if(m_pLayerTilemap->m_Image >= 0 && m_pLayerTilemap->m_Image < m_pMapImages->Num())
+		m_TextureHandle = m_pMapImages->Get(m_pLayerTilemap->m_Image);
+	else
+		m_TextureHandle.Invalidate();
+	UploadTileData(m_VisualTiles, 0, false);
+}
+
+void CRenderLayerTile::UploadTileData(std::optional<CTileLayerVisuals> &VisualsOptional, int CurOverlay, bool AddAsSpeedup, bool IsGameLayer)
+{
+	if(CurOverlay == 0)
+		m_UploadedLegacyFreezeSignature = LegacyFreezeSignature();
+	if(!Graphics()->IsTileBufferingEnabled())
+		return;
+
+	// prepare all visuals for all tile layers
+	std::vector<CGraphicTile> vTmpTiles;
+	std::vector<CGraphicTileTextureCoords> vTmpTileTexCoords;
+	std::vector<CGraphicTile> vTmpBorderTopTiles;
+	std::vector<CGraphicTileTextureCoords> vTmpBorderTopTilesTexCoords;
+	std::vector<CGraphicTile> vTmpBorderLeftTiles;
+	std::vector<CGraphicTileTextureCoords> vTmpBorderLeftTilesTexCoords;
+	std::vector<CGraphicTile> vTmpBorderRightTiles;
+	std::vector<CGraphicTileTextureCoords> vTmpBorderRightTilesTexCoords;
+	std::vector<CGraphicTile> vTmpBorderBottomTiles;
+	std::vector<CGraphicTileTextureCoords> vTmpBorderBottomTilesTexCoords;
+	std::vector<CGraphicTile> vTmpBorderCorners;
+	std::vector<CGraphicTileTextureCoords> vTmpBorderCornersTexCoords;
+
+	const bool DoTextureCoords = GetTexture().IsValid();
+
+	// create the visual and set it in the optional, afterwards get it
+	CTileLayerVisuals v;
+	v.OnInit(this);
+	VisualsOptional = v;
+	CTileLayerVisuals &Visuals = VisualsOptional.value();
+
+	if(!Visuals.Init(m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height))
+		return;
+
+	Visuals.m_IsTextured = DoTextureCoords;
+
+	if(!DoTextureCoords)
+	{
+		vTmpTiles.reserve((size_t)m_pLayerTilemap->m_Width * m_pLayerTilemap->m_Height);
+		vTmpBorderTopTiles.reserve((size_t)m_pLayerTilemap->m_Width);
+		vTmpBorderBottomTiles.reserve((size_t)m_pLayerTilemap->m_Width);
+		vTmpBorderLeftTiles.reserve((size_t)m_pLayerTilemap->m_Height);
+		vTmpBorderRightTiles.reserve((size_t)m_pLayerTilemap->m_Height);
+		vTmpBorderCorners.reserve((size_t)4);
+	}
+	else
+	{
+		vTmpTileTexCoords.reserve((size_t)m_pLayerTilemap->m_Width * m_pLayerTilemap->m_Height);
+		vTmpBorderTopTilesTexCoords.reserve((size_t)m_pLayerTilemap->m_Width);
+		vTmpBorderBottomTilesTexCoords.reserve((size_t)m_pLayerTilemap->m_Width);
+		vTmpBorderLeftTilesTexCoords.reserve((size_t)m_pLayerTilemap->m_Height);
+		vTmpBorderRightTilesTexCoords.reserve((size_t)m_pLayerTilemap->m_Height);
+		vTmpBorderCornersTexCoords.reserve((size_t)4);
+	}
+
+	int DrawLeft = m_pLayerTilemap->m_Width;
+	int DrawRight = 0;
+	int DrawTop = m_pLayerTilemap->m_Height;
+	int DrawBottom = 0;
+
+	int x = 0;
+	int y = 0;
+	for(y = 0; y < m_pLayerTilemap->m_Height; ++y)
+	{
+		for(x = 0; x < m_pLayerTilemap->m_Width; ++x)
+		{
+			unsigned char Index = 0;
+			unsigned char Flags = 0;
+			int AngleRotate = -1;
+			GetTileData(&Index, &Flags, &AngleRotate, x, y, CurOverlay);
+
+			// the amount of tiles handled before this tile
+			int TilesHandledCount = vTmpTiles.size();
+			Visuals.m_vTilesOfLayer[y * m_pLayerTilemap->m_Width + x].SetIndexBufferByteOffset((offset_ptr32)(TilesHandledCount));
+
+			const auto *pShape = CurOverlay == 0 ? RoundedShape(x, y, Index) : nullptr;
+			if(pShape)
+			{
+				const bool ThroughArtwork = m_RoundingLayer == 1 && CEntityRegions::IsThrough(Index);
+				CGraphicTile Base;
+				CGraphicTileTextureCoords Tex;
+				FillTmpTile(&Base, &Tex, Flags, Index, x, y, ivec2(0, 0), 32);
+				const vec4 T[] = {Tex.m_TexCoordTopLeft, Tex.m_TexCoordTopRight, Tex.m_TexCoordBottomRight, Tex.m_TexCoordBottomLeft};
+				for(const auto &Q : pShape->m_vQuads)
+				{
+					const vec2 Offset(x * 32.0f, y * 32.0f);
+					vTmpTiles.push_back({Q.m_Pos[0] + Offset, Q.m_Pos[1] + Offset, Q.m_Pos[2] + Offset, Q.m_Pos[3] + Offset});
+					if(DoTextureCoords)
+					{
+						vec4 U[4];
+						for(int K = 0; K < 4; ++K)
+						{
+							const vec2 SourceUv = RoundedTiles::SampleUv(Q, K, ThroughArtwork);
+							U[K] = mix(mix(T[0], T[1], SourceUv.x), mix(T[3], T[2], SourceUv.x), SourceUv.y);
+						}
+						vTmpTileTexCoords.push_back({U[0], U[1], U[2], U[3]});
+					}
+				}
+			}
+			else
+				AddTile(vTmpTiles, vTmpTileTexCoords, Index, Flags, x, y, DoTextureCoords, AddAsSpeedup, AngleRotate);
+			if(CurOverlay != 0 && vTmpTiles.size() > (size_t)TilesHandledCount)
+			{
+				const float OverlayScale = RoundedOverlayScale(x, y);
+				if(OverlayScale < 1.0f)
+				{
+					auto &Tile = vTmpTiles.back();
+					const vec2 Center(x * 32.0f + 16.0f, y * 32.0f + 16.0f);
+					Tile.m_TopLeft = Center + (Tile.m_TopLeft - Center) * OverlayScale;
+					Tile.m_TopRight = Center + (Tile.m_TopRight - Center) * OverlayScale;
+					Tile.m_BottomRight = Center + (Tile.m_BottomRight - Center) * OverlayScale;
+					Tile.m_BottomLeft = Center + (Tile.m_BottomLeft - Center) * OverlayScale;
+				}
+			}
+			if(vTmpTiles.size() > (size_t)TilesHandledCount)
+			{
+				Visuals.m_vTilesOfLayer[y * m_pLayerTilemap->m_Width + x].SetQuadCount(vTmpTiles.size() - TilesHandledCount);
+
+				// calculate clip region boundaries based on draws
+				DrawLeft = std::min(DrawLeft, x);
+				DrawRight = std::max(DrawRight, x);
+				DrawTop = std::min(DrawTop, y);
+				DrawBottom = std::max(DrawBottom, y);
+			}
+
+			// do the border tiles
+			if(x == 0)
+			{
+				if(y == 0)
+				{
+					Visuals.m_BorderTopLeft.SetIndexBufferByteOffset((offset_ptr32)(vTmpBorderCorners.size()));
+					if(AddTile(vTmpBorderCorners, vTmpBorderCornersTexCoords, Index, Flags, 0, 0, DoTextureCoords, AddAsSpeedup, AngleRotate, ivec2{-32, -32}))
+						Visuals.m_BorderTopLeft.Draw(true);
+				}
+				else if(y == m_pLayerTilemap->m_Height - 1)
+				{
+					Visuals.m_BorderBottomLeft.SetIndexBufferByteOffset((offset_ptr32)(vTmpBorderCorners.size()));
+					if(AddTile(vTmpBorderCorners, vTmpBorderCornersTexCoords, Index, Flags, 0, 0, DoTextureCoords, AddAsSpeedup, AngleRotate, ivec2{-32, 0}))
+						Visuals.m_BorderBottomLeft.Draw(true);
+				}
+				Visuals.m_vBorderLeft[y].SetIndexBufferByteOffset((offset_ptr32)(vTmpBorderLeftTiles.size()));
+				if(AddTile(vTmpBorderLeftTiles, vTmpBorderLeftTilesTexCoords, Index, Flags, 0, y, DoTextureCoords, AddAsSpeedup, AngleRotate, ivec2{-32, 0}))
+					Visuals.m_vBorderLeft[y].Draw(true);
+			}
+			else if(x == m_pLayerTilemap->m_Width - 1)
+			{
+				if(y == 0)
+				{
+					Visuals.m_BorderTopRight.SetIndexBufferByteOffset((offset_ptr32)(vTmpBorderCorners.size()));
+					if(AddTile(vTmpBorderCorners, vTmpBorderCornersTexCoords, Index, Flags, 0, 0, DoTextureCoords, AddAsSpeedup, AngleRotate, ivec2{0, -32}))
+						Visuals.m_BorderTopRight.Draw(true);
+				}
+				else if(y == m_pLayerTilemap->m_Height - 1)
+				{
+					Visuals.m_BorderBottomRight.SetIndexBufferByteOffset((offset_ptr32)(vTmpBorderCorners.size()));
+					if(AddTile(vTmpBorderCorners, vTmpBorderCornersTexCoords, Index, Flags, 0, 0, DoTextureCoords, AddAsSpeedup, AngleRotate, ivec2{0, 0}))
+						Visuals.m_BorderBottomRight.Draw(true);
+				}
+				Visuals.m_vBorderRight[y].SetIndexBufferByteOffset((offset_ptr32)(vTmpBorderRightTiles.size()));
+				if(AddTile(vTmpBorderRightTiles, vTmpBorderRightTilesTexCoords, Index, Flags, 0, y, DoTextureCoords, AddAsSpeedup, AngleRotate, ivec2{0, 0}))
+					Visuals.m_vBorderRight[y].Draw(true);
+			}
+			if(y == 0)
+			{
+				Visuals.m_vBorderTop[x].SetIndexBufferByteOffset((offset_ptr32)(vTmpBorderTopTiles.size()));
+				if(AddTile(vTmpBorderTopTiles, vTmpBorderTopTilesTexCoords, Index, Flags, x, 0, DoTextureCoords, AddAsSpeedup, AngleRotate, ivec2{0, -32}))
+					Visuals.m_vBorderTop[x].Draw(true);
+			}
+			else if(y == m_pLayerTilemap->m_Height - 1)
+			{
+				Visuals.m_vBorderBottom[x].SetIndexBufferByteOffset((offset_ptr32)(vTmpBorderBottomTiles.size()));
+				if(AddTile(vTmpBorderBottomTiles, vTmpBorderBottomTilesTexCoords, Index, Flags, x, 0, DoTextureCoords, AddAsSpeedup, AngleRotate, ivec2{0, 0}))
+					Visuals.m_vBorderBottom[x].Draw(true);
+			}
+		}
+	}
+
+	// shrink clip region
+	// we only apply the clip once for the first overlay type (tile visuals). Physic layers can have multiple layers for text, e.g. speedup force
+	// the first overlay is always the largest and you will never find an overlay, where the text is written over AIR
+	if(CurOverlay == 0)
+	{
+		if(DrawLeft > DrawRight || DrawTop > DrawBottom)
+		{
+			// we are drawing nothing, layer is empty
+			m_LayerClip->m_Height = 0.0f;
+			m_LayerClip->m_Width = 0.0f;
+		}
+		else
+		{
+			m_LayerClip->m_X = DrawLeft * 32.0f;
+			m_LayerClip->m_Y = DrawTop * 32.0f;
+			m_LayerClip->m_Width = (DrawRight - DrawLeft + 1) * 32.0f;
+			m_LayerClip->m_Height = (DrawBottom - DrawTop + 1) * 32.0f;
+			if(m_pEntityRegions && m_RoundingPercent > 0)
+			{
+				m_LayerClip->m_X -= 16;
+				m_LayerClip->m_Y -= 16;
+				m_LayerClip->m_Width += 32;
+				m_LayerClip->m_Height += 32;
+			}
+		}
+	}
+
+	// append one kill tile to the gamelayer
+	if(IsGameLayer)
+	{
+		Visuals.m_BorderKillTile.SetIndexBufferByteOffset((offset_ptr32)(vTmpTiles.size()));
+		if(AddTile(vTmpTiles, vTmpTileTexCoords, TILE_DEATH, 0, 0, 0, DoTextureCoords))
+			Visuals.m_BorderKillTile.Draw(true);
+	}
+
+	// inserts and clears tiles and tile texture coords
+	auto InsertTiles = [&](std::vector<CGraphicTile> &vTiles, std::vector<CGraphicTileTextureCoords> &vTexCoords) {
+		vTmpTiles.insert(vTmpTiles.end(), vTiles.begin(), vTiles.end());
+		vTmpTileTexCoords.insert(vTmpTileTexCoords.end(), vTexCoords.begin(), vTexCoords.end());
+		vTiles.clear();
+		vTexCoords.clear();
+	};
+
+	// add the border corners, then the borders and fix their byte offsets
+	int TilesHandledCount = vTmpTiles.size();
+	Visuals.m_BorderTopLeft.AddIndexBufferByteOffset(TilesHandledCount);
+	Visuals.m_BorderTopRight.AddIndexBufferByteOffset(TilesHandledCount);
+	Visuals.m_BorderBottomLeft.AddIndexBufferByteOffset(TilesHandledCount);
+	Visuals.m_BorderBottomRight.AddIndexBufferByteOffset(TilesHandledCount);
+
+	// add the Corners to the tiles
+	InsertTiles(vTmpBorderCorners, vTmpBorderCornersTexCoords);
+
+	// now the borders
+	int TilesHandledCountTop = vTmpTiles.size();
+	int TilesHandledCountBottom = TilesHandledCountTop + vTmpBorderTopTiles.size();
+	int TilesHandledCountLeft = TilesHandledCountBottom + vTmpBorderBottomTiles.size();
+	int TilesHandledCountRight = TilesHandledCountLeft + vTmpBorderLeftTiles.size();
+
+	if(m_pLayerTilemap->m_Width > 0 && m_pLayerTilemap->m_Height > 0)
+	{
+		for(int i = 0; i < std::max(m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height); ++i)
+		{
+			if(i < m_pLayerTilemap->m_Width)
+			{
+				Visuals.m_vBorderTop[i].AddIndexBufferByteOffset(TilesHandledCountTop);
+				Visuals.m_vBorderBottom[i].AddIndexBufferByteOffset(TilesHandledCountBottom);
+			}
+			if(i < m_pLayerTilemap->m_Height)
+			{
+				Visuals.m_vBorderLeft[i].AddIndexBufferByteOffset(TilesHandledCountLeft);
+				Visuals.m_vBorderRight[i].AddIndexBufferByteOffset(TilesHandledCountRight);
+			}
+		}
+	}
+
+	InsertTiles(vTmpBorderTopTiles, vTmpBorderTopTilesTexCoords);
+	InsertTiles(vTmpBorderBottomTiles, vTmpBorderBottomTilesTexCoords);
+	InsertTiles(vTmpBorderLeftTiles, vTmpBorderLeftTilesTexCoords);
+	InsertTiles(vTmpBorderRightTiles, vTmpBorderRightTilesTexCoords);
+
+	Visuals.m_BufferContainerIndex = -1;
+
+	// upload data to gpu
+	size_t UploadDataSize = vTmpTileTexCoords.size() * sizeof(CGraphicTileTextureCoords) + vTmpTiles.size() * sizeof(CGraphicTile);
+	if(UploadDataSize == 0)
+	{
+		return;
+	}
+
+	void *pUploadData = malloc(UploadDataSize);
+
+	if(DoTextureCoords)
+	{
+		class CVertex
+		{
+		public:
+			vec2 m_Pos;
+			vec4 m_Tex;
+		};
+
+		static_assert(sizeof(CVertex) == sizeof(vec2) + sizeof(vec4)); // no padding
+
+		CVertex *pDst = static_cast<CVertex *>(pUploadData);
+		dbg_assert(UploadDataSize == vTmpTiles.size() * sizeof(*pDst) * 4, "invalid upload size");
+
+		for(size_t TileIndex = 0; TileIndex < vTmpTiles.size(); ++TileIndex)
+		{
+			const auto &GraphicTile = vTmpTiles[TileIndex];
+			const auto &GraphicCoords = vTmpTileTexCoords[TileIndex];
+
+			*pDst++ = {GraphicTile.m_TopLeft, GraphicCoords.m_TexCoordTopLeft};
+			*pDst++ = {GraphicTile.m_TopRight, GraphicCoords.m_TexCoordTopRight};
+			*pDst++ = {GraphicTile.m_BottomRight, GraphicCoords.m_TexCoordBottomRight};
+			*pDst++ = {GraphicTile.m_BottomLeft, GraphicCoords.m_TexCoordBottomLeft};
+		}
+	}
+	else
+	{
+		// we don't have texture coords, so we can optimize
+		dbg_assert(UploadDataSize == vTmpTiles.size() * sizeof(CGraphicTile), "invalid upload size");
+		mem_copy(pUploadData, vTmpTiles.data(), vTmpTiles.size() * sizeof(CGraphicTile));
+	}
+
+	// first create the buffer object
+	int BufferObjectIndex = Graphics()->CreateBufferObject(UploadDataSize, pUploadData, 0, true);
+
+	// then create the buffer container
+	SBufferContainerInfo ContainerInfo;
+	ContainerInfo.m_Stride = (DoTextureCoords ? (sizeof(vec2) + sizeof(vec4)) : 0);
+	ContainerInfo.m_VertBufferBindingIndex = BufferObjectIndex;
+	ContainerInfo.m_vAttributes.emplace_back();
+	SBufferContainerInfo::SAttribute *pAttr = &ContainerInfo.m_vAttributes.back();
+	pAttr->m_DataTypeCount = 2;
+	pAttr->m_Type = GRAPHICS_TYPE_FLOAT;
+	pAttr->m_Normalized = false;
+	pAttr->m_pOffset = nullptr;
+	pAttr->m_FuncType = 0;
+	if(DoTextureCoords)
+	{
+		ContainerInfo.m_vAttributes.emplace_back();
+		pAttr = &ContainerInfo.m_vAttributes.back();
+		pAttr->m_DataTypeCount = 4;
+		pAttr->m_Type = GRAPHICS_TYPE_FLOAT;
+		pAttr->m_Normalized = false;
+		pAttr->m_pOffset = (void *)(sizeof(vec2));
+		pAttr->m_FuncType = 0;
+	}
+
+	Visuals.m_BufferContainerIndex = Graphics()->CreateBufferContainer(&ContainerInfo);
+	// and finally inform the backend how many indices are required
+	Graphics()->IndicesNumRequiredNotify(vTmpTiles.size() * 6);
+}
+
+void CRenderLayerTile::Unload()
+{
+	if(m_VisualTiles.has_value())
+	{
+		m_VisualTiles->Unload();
+		m_VisualTiles = std::nullopt;
+	}
+}
+
+void CRenderLayerTile::CTileLayerVisuals::Unload()
+{
+	Graphics()->DeleteBufferContainer(m_BufferContainerIndex);
+}
+
+int CRenderLayerTile::GetDataIndex() const
+{
+	return m_pLayerTilemap->m_Data;
+}
+
+void *CRenderLayerTile::GetRawData() const
+{
+	return m_pMap->GetData(GetDataIndex());
+}
+
+void CRenderLayerTile::OnInit(IGraphics *pGraphics, ITextRender *pTextRender, CRenderMap *pRenderMap, std::shared_ptr<CEnvelopeManager> &pEnvelopeManager, IMap *pMap, IMapImages *pMapImages, std::optional<FCallbackLayerInit> &CallbackLayerInitOptional)
+{
+	CRenderLayer::OnInit(pGraphics, pTextRender, pRenderMap, pEnvelopeManager, pMap, pMapImages, CallbackLayerInitOptional);
+	InitTileData();
+
+	// set clip region
+	if(!Graphics()->IsTileBufferingEnabled())
+	{
+		// shrink clip region, this is done in `UploadTileData` for buffered backends
+		int MinX = m_pLayerTilemap->m_Width;
+		int MaxX = 0;
+		int MinY = m_pLayerTilemap->m_Height;
+		int MaxY = 0;
+		for(int TileY = 0; TileY < m_pLayerTilemap->m_Height; ++TileY)
+		{
+			for(int TileX = 0; TileX < m_pLayerTilemap->m_Width; ++TileX)
+			{
+				unsigned char Index = 0;
+				unsigned char Flags = 0;
+				int Angle = 0;
+				GetTileData(&Index, &Flags, &Angle, static_cast<unsigned int>(TileX), static_cast<unsigned int>(TileY), 0);
+
+				if(Index > 0)
+				{
+					MinX = std::min(TileX, MinX);
+					MaxX = std::max(TileX, MaxX);
+					MinY = std::min(TileY, MinY);
+					MaxY = std::max(TileY, MaxY);
+				}
+			}
+		}
+
+		if(MinX > MaxX || MinY > MaxY)
+		{
+			// layer is empty
+			m_LayerClip = CClipRegion(0.0f, 0.0f, 0.0f, 0.0f);
+		}
+		else
+		{
+			m_LayerClip = CClipRegion(MinX * 32.0f, MinY * 32.0f, (MaxX - MinX + 1) * 32.0f, (MaxY - MinY + 1) * 32.0f);
+		}
+	}
+	else
+	{
+		m_LayerClip = CClipRegion(0.0f, 0.0f, m_pLayerTilemap->m_Width * 32.0f, m_pLayerTilemap->m_Height * 32.0f);
+	}
+}
+
+void CRenderLayerTile::InitTileData()
+{
+	m_pTiles = GetData<CTile>();
+}
+
+template<class T>
+T *CRenderLayerTile::GetData() const
+{
+	return (T *)GetRawData();
+}
+
+void CRenderLayerTile::GetTileData(unsigned char *pIndex, unsigned char *pFlags, int *pAngleRotate, unsigned int x, unsigned int y, int CurOverlay) const
+{
+	*pIndex = m_pTiles[y * m_pLayerTilemap->m_Width + x].m_Index;
+	*pFlags = m_pTiles[y * m_pLayerTilemap->m_Width + x].m_Flags;
+}
+
+/**************
+ * Quad Layer *
+ **************/
+
+CRenderLayerQuads::CRenderLayerQuads(int GroupId, int LayerId, int Flags, CMapItemLayerQuads *pLayerQuads) :
+	CRenderLayer(GroupId, LayerId, Flags)
+{
+	m_pLayerQuads = pLayerQuads;
+	m_pQuads = nullptr;
+}
+
+void CRenderLayerQuads::RenderQuadLayer(float Alpha, const CRenderLayerParams &Params)
+{
+	if(Params.m_DisableQuads)
+		return;
+
+	CQuadLayerVisuals &Visuals = m_VisualQuad.value();
+	if(Visuals.m_BufferContainerIndex == -1)
+		return; // no visuals were created
+
+	for(auto &QuadCluster : m_vQuadClusters)
+	{
+		if(!IsVisibleInClipRegion(QuadCluster.m_ClipRegion))
+			continue;
+
+		if(!QuadCluster.m_Grouped)
+		{
+			bool AnyVisible = false;
+			for(int QuadClusterId = 0; QuadClusterId < QuadCluster.m_NumQuads; ++QuadClusterId)
+			{
+				CQuad *pQuad = &m_pQuads[QuadCluster.m_StartIndex + QuadClusterId];
+
+				ColorRGBA Color = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
+				if(pQuad->m_ColorEnv >= 0)
+				{
+					m_pEnvelopeManager->EnvelopeEval()->EnvelopeEval(pQuad->m_ColorEnvOffset, pQuad->m_ColorEnv, Color, 4);
+				}
+				Color.a *= Alpha;
+
+				SQuadRenderInfo &QInfo = QuadCluster.m_vQuadRenderInfo[QuadClusterId];
+				if(Color.a < 0.0f)
+					Color.a = 0.0f;
+				QInfo.m_Color = Color;
+
+				if(Color.a > 0.0f)
+				{
+					AnyVisible = true;
+					ColorRGBA Position = ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f);
+					m_pEnvelopeManager->EnvelopeEval()->EnvelopeEval(pQuad->m_PosEnvOffset, pQuad->m_PosEnv, Position, 3);
+					QInfo.m_Offsets.x = Position.r;
+					QInfo.m_Offsets.y = Position.g;
+					QInfo.m_Rotation = Position.b / 180.0f * pi;
+				}
+			}
+			if(AnyVisible)
+				Graphics()->RenderQuadLayer(Visuals.m_BufferContainerIndex, QuadCluster.m_vQuadRenderInfo.data(), QuadCluster.m_NumQuads, QuadCluster.m_StartIndex);
+		}
+		else
+		{
+			SQuadRenderInfo &QInfo = QuadCluster.m_vQuadRenderInfo[0];
+
+			ColorRGBA Color = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
+			if(QuadCluster.m_ColorEnv >= 0)
+			{
+				m_pEnvelopeManager->EnvelopeEval()->EnvelopeEval(QuadCluster.m_ColorEnvOffset, QuadCluster.m_ColorEnv, Color, 4);
+			}
+
+			Color.a *= Alpha;
+			if(Color.a <= 0.0f)
+				continue;
+			QInfo.m_Color = Color;
+
+			if(QuadCluster.m_PosEnv >= 0)
+			{
+				ColorRGBA Position = ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f);
+				m_pEnvelopeManager->EnvelopeEval()->EnvelopeEval(QuadCluster.m_PosEnvOffset, QuadCluster.m_PosEnv, Position, 3);
+
+				QInfo.m_Offsets.x = Position.r;
+				QInfo.m_Offsets.y = Position.g;
+				QInfo.m_Rotation = Position.b / 180.0f * pi;
+			}
+			Graphics()->RenderQuadLayer(Visuals.m_BufferContainerIndex, &QInfo, (size_t)QuadCluster.m_NumQuads, QuadCluster.m_StartIndex, true);
+		}
+	}
+
+	if(Params.m_DebugRenderClusterClips)
+	{
+		for(auto &QuadCluster : m_vQuadClusters)
+		{
+			if(!IsVisibleInClipRegion(QuadCluster.m_ClipRegion) || !QuadCluster.m_ClipRegion.has_value())
+				continue;
+
+			char aDebugText[64];
+			str_format(aDebugText, sizeof(aDebugText), "Group %d, quad layer %d, quad start %d, grouped %d", m_GroupId, m_LayerId, QuadCluster.m_StartIndex, QuadCluster.m_Grouped);
+			RenderMap()->RenderDebugClip(QuadCluster.m_ClipRegion->m_X, QuadCluster.m_ClipRegion->m_Y, QuadCluster.m_ClipRegion->m_Width, QuadCluster.m_ClipRegion->m_Height, ColorRGBA(1.0f, 0.0f, 1.0f, 1.0f), Params.m_Zoom, aDebugText);
+		}
+	}
+}
+
+void CRenderLayerQuads::OnInit(IGraphics *pGraphics, ITextRender *pTextRender, CRenderMap *pRenderMap, std::shared_ptr<CEnvelopeManager> &pEnvelopeManager, IMap *pMap, IMapImages *pMapImages, std::optional<FCallbackLayerInit> &CallbackLayerInitOptional)
+{
+	CRenderLayer::OnInit(pGraphics, pTextRender, pRenderMap, pEnvelopeManager, pMap, pMapImages, CallbackLayerInitOptional);
+	int DataSize = m_pMap->GetDataSize(m_pLayerQuads->m_Data);
+	if(m_pLayerQuads->m_NumQuads > 0 && DataSize / (int)sizeof(CQuad) >= m_pLayerQuads->m_NumQuads)
+		m_pQuads = (CQuad *)m_pMap->GetDataSwapped(m_pLayerQuads->m_Data);
+}
+
+void CRenderLayerQuads::Init()
+{
+	InitCallback();
+	if(m_pLayerQuads->m_Image >= 0 && m_pLayerQuads->m_Image < m_pMapImages->Num())
+		m_TextureHandle = m_pMapImages->Get(m_pLayerQuads->m_Image);
+	else
+		m_TextureHandle.Invalidate();
+
+	if(!Graphics()->IsQuadBufferingEnabled())
+	{
+		// create clip region for unbuffered backends
+		CQuadCluster QuadCluster;
+		QuadCluster.m_Grouped = false;
+		QuadCluster.m_StartIndex = 0;
+		QuadCluster.m_NumQuads = m_pLayerQuads->m_NumQuads;
+
+		// unused, because cluster is not grouped
+		QuadCluster.m_PosEnv = -1;
+		QuadCluster.m_PosEnvOffset = 0;
+		QuadCluster.m_ColorEnv = -1;
+		QuadCluster.m_ColorEnvOffset = 0;
+
+		CalculateClipping(QuadCluster);
+		return;
+	}
+
+	std::vector<CTmpQuad> vTmpQuads;
+	std::vector<CTmpQuadTextured> vTmpQuadsTextured;
+	CQuadLayerVisuals v;
+	v.OnInit(this);
+	m_VisualQuad = v;
+	CQuadLayerVisuals *pQLayerVisuals = &(m_VisualQuad.value());
+
+	const bool Textured = m_pLayerQuads->m_Image >= 0 && m_pLayerQuads->m_Image < m_pMapImages->Num();
+
+	if(Textured)
+		vTmpQuadsTextured.resize(m_pLayerQuads->m_NumQuads);
+	else
+		vTmpQuads.resize(m_pLayerQuads->m_NumQuads);
+
+	auto SetQuadRenderInfo = [&](SQuadRenderInfo &QInfo, int QuadId, bool InitInfo) {
+		CQuad *pQuad = &m_pQuads[QuadId];
+
+		// init for envelopeless quad layers
+		if(InitInfo)
+		{
+			QInfo.m_Color = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
+			QInfo.m_Offsets.x = 0;
+			QInfo.m_Offsets.y = 0;
+			QInfo.m_Rotation = 0;
+		}
+
+		for(int j = 0; j < 4; ++j)
+		{
+			int QuadIdX = j;
+			if(j == 2)
+				QuadIdX = 3;
+			else if(j == 3)
+				QuadIdX = 2;
+			if(!Textured)
+			{
+				// ignore the conversion for the position coordinates
+				vTmpQuads[QuadId].m_aVertices[j].m_X = fx2f(pQuad->m_aPoints[QuadIdX].x);
+				vTmpQuads[QuadId].m_aVertices[j].m_Y = fx2f(pQuad->m_aPoints[QuadIdX].y);
+				vTmpQuads[QuadId].m_aVertices[j].m_CenterX = fx2f(pQuad->m_aPoints[4].x);
+				vTmpQuads[QuadId].m_aVertices[j].m_CenterY = fx2f(pQuad->m_aPoints[4].y);
+				vTmpQuads[QuadId].m_aVertices[j].m_R = (unsigned char)pQuad->m_aColors[QuadIdX].r;
+				vTmpQuads[QuadId].m_aVertices[j].m_G = (unsigned char)pQuad->m_aColors[QuadIdX].g;
+				vTmpQuads[QuadId].m_aVertices[j].m_B = (unsigned char)pQuad->m_aColors[QuadIdX].b;
+				vTmpQuads[QuadId].m_aVertices[j].m_A = (unsigned char)pQuad->m_aColors[QuadIdX].a;
+			}
+			else
+			{
+				// ignore the conversion for the position coordinates
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_X = fx2f(pQuad->m_aPoints[QuadIdX].x);
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_Y = fx2f(pQuad->m_aPoints[QuadIdX].y);
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_CenterX = fx2f(pQuad->m_aPoints[4].x);
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_CenterY = fx2f(pQuad->m_aPoints[4].y);
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_U = fx2f(pQuad->m_aTexcoords[QuadIdX].x);
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_V = fx2f(pQuad->m_aTexcoords[QuadIdX].y);
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_R = (unsigned char)pQuad->m_aColors[QuadIdX].r;
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_G = (unsigned char)pQuad->m_aColors[QuadIdX].g;
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_B = (unsigned char)pQuad->m_aColors[QuadIdX].b;
+				vTmpQuadsTextured[QuadId].m_aVertices[j].m_A = (unsigned char)pQuad->m_aColors[QuadIdX].a;
+			}
+		}
+	};
+
+	m_vQuadClusters.clear();
+
+	// create quad clusters
+	int QuadStart = 0;
+	while(QuadStart < m_pLayerQuads->m_NumQuads)
+	{
+		CQuadCluster QuadCluster;
+		QuadCluster.m_StartIndex = QuadStart;
+		QuadCluster.m_Grouped = true;
+		QuadCluster.m_ColorEnv = m_pQuads[QuadStart].m_ColorEnv;
+		QuadCluster.m_ColorEnvOffset = m_pQuads[QuadStart].m_ColorEnvOffset;
+		QuadCluster.m_PosEnv = m_pQuads[QuadStart].m_PosEnv;
+		QuadCluster.m_PosEnvOffset = m_pQuads[QuadStart].m_PosEnvOffset;
+
+		int QuadOffset = 0;
+		for(int QuadClusterId = 0; QuadClusterId < m_pLayerQuads->m_NumQuads - QuadStart; ++QuadClusterId)
+		{
+			const CQuad *pQuad = &m_pQuads[QuadStart + QuadClusterId];
+			bool IsGrouped = QuadCluster.m_Grouped && pQuad->m_ColorEnv == QuadCluster.m_ColorEnv && pQuad->m_ColorEnvOffset == QuadCluster.m_ColorEnvOffset && pQuad->m_PosEnv == QuadCluster.m_PosEnv && pQuad->m_PosEnvOffset == QuadCluster.m_PosEnvOffset;
+
+			// we are reaching gpu batch limit, here we break and close the QuadCluster if it's ungrouped
+			if(QuadClusterId >= (int)GRAPHICS_MAX_QUADS_RENDER_COUNT)
+			{
+				// expand a cluster, if it's grouped
+				if(!IsGrouped)
+					break;
+			}
+			QuadOffset++;
+			QuadCluster.m_Grouped = IsGrouped;
+		}
+		QuadCluster.m_NumQuads = QuadOffset;
+
+		// fill cluster info
+		if(QuadCluster.m_Grouped)
+		{
+			// grouped quads only need one render info, because all their envs and env offsets are equal
+			QuadCluster.m_vQuadRenderInfo.resize(1);
+			for(int QuadClusterId = 0; QuadClusterId < QuadCluster.m_NumQuads; ++QuadClusterId)
+				SetQuadRenderInfo(QuadCluster.m_vQuadRenderInfo[0], QuadCluster.m_StartIndex + QuadClusterId, QuadClusterId == 0);
+		}
+		else
+		{
+			QuadCluster.m_vQuadRenderInfo.resize(QuadCluster.m_NumQuads);
+			for(int QuadClusterId = 0; QuadClusterId < QuadCluster.m_NumQuads; ++QuadClusterId)
+				SetQuadRenderInfo(QuadCluster.m_vQuadRenderInfo[QuadClusterId], QuadCluster.m_StartIndex + QuadClusterId, true);
+		}
+
+		CalculateClipping(QuadCluster);
+
+		m_vQuadClusters.push_back(QuadCluster);
+		QuadStart += QuadOffset;
+	}
+
+	// gpu upload
+	size_t UploadDataSize = 0;
+	if(Textured)
+		UploadDataSize = vTmpQuadsTextured.size() * sizeof(CTmpQuadTextured);
+	else
+		UploadDataSize = vTmpQuads.size() * sizeof(CTmpQuad);
+
+	if(UploadDataSize > 0)
+	{
+		void *pUploadData = nullptr;
+		if(Textured)
+			pUploadData = vTmpQuadsTextured.data();
+		else
+			pUploadData = vTmpQuads.data();
+		// create the buffer object
+		int BufferObjectIndex = Graphics()->CreateBufferObject(UploadDataSize, pUploadData, 0);
+		// then create the buffer container
+		SBufferContainerInfo ContainerInfo;
+		ContainerInfo.m_Stride = (Textured ? (sizeof(CTmpQuadTextured) / 4) : (sizeof(CTmpQuad) / 4));
+		ContainerInfo.m_VertBufferBindingIndex = BufferObjectIndex;
+		ContainerInfo.m_vAttributes.emplace_back();
+		SBufferContainerInfo::SAttribute *pAttr = &ContainerInfo.m_vAttributes.back();
+		pAttr->m_DataTypeCount = 4;
+		pAttr->m_Type = GRAPHICS_TYPE_FLOAT;
+		pAttr->m_Normalized = false;
+		pAttr->m_pOffset = nullptr;
+		pAttr->m_FuncType = 0;
+		ContainerInfo.m_vAttributes.emplace_back();
+		pAttr = &ContainerInfo.m_vAttributes.back();
+		pAttr->m_DataTypeCount = 4;
+		pAttr->m_Type = GRAPHICS_TYPE_UNSIGNED_BYTE;
+		pAttr->m_Normalized = true;
+		pAttr->m_pOffset = (void *)(sizeof(float) * 4);
+		pAttr->m_FuncType = 0;
+		if(Textured)
+		{
+			ContainerInfo.m_vAttributes.emplace_back();
+			pAttr = &ContainerInfo.m_vAttributes.back();
+			pAttr->m_DataTypeCount = 2;
+			pAttr->m_Type = GRAPHICS_TYPE_FLOAT;
+			pAttr->m_Normalized = false;
+			pAttr->m_pOffset = (void *)(sizeof(float) * 4 + sizeof(unsigned char) * 4);
+			pAttr->m_FuncType = 0;
+		}
+
+		pQLayerVisuals->m_BufferContainerIndex = Graphics()->CreateBufferContainer(&ContainerInfo);
+		// and finally inform the backend how many indices are required
+		Graphics()->IndicesNumRequiredNotify(m_pLayerQuads->m_NumQuads * 6);
+	}
+}
+
+void CRenderLayerQuads::Unload()
+{
+	if(m_VisualQuad.has_value())
+	{
+		m_VisualQuad->Unload();
+		m_VisualQuad = std::nullopt;
+	}
+}
+
+void CRenderLayerQuads::CQuadLayerVisuals::Unload()
+{
+	Graphics()->DeleteBufferContainer(m_BufferContainerIndex);
+}
+
+bool CRenderLayerQuads::CalculateQuadClipping(const CQuadCluster &QuadCluster, float aQuadOffsetMin[2], float aQuadOffsetMax[2]) const
+{
+	// check if the grouped clipping is available for early exit
+	if(QuadCluster.m_Grouped)
+	{
+		const CEnvelopeExtrema::CEnvelopeExtremaItem &Extrema = m_pEnvelopeManager->EnvelopeExtrema()->GetExtrema(QuadCluster.m_PosEnv);
+		if(!Extrema.m_Available)
+			return false;
+	}
+
+	// calculate quad position offsets
+	for(int Channel = 0; Channel < 2; ++Channel)
+	{
+		aQuadOffsetMin[Channel] = std::numeric_limits<float>::max(); // minimum of channel
+		aQuadOffsetMax[Channel] = std::numeric_limits<float>::lowest(); // maximum of channel
+	}
+
+	for(int QuadId = QuadCluster.m_StartIndex; QuadId < QuadCluster.m_StartIndex + QuadCluster.m_NumQuads; ++QuadId)
+	{
+		const CQuad *pQuad = &m_pQuads[QuadId];
+
+		const CEnvelopeExtrema::CEnvelopeExtremaItem &Extrema = m_pEnvelopeManager->EnvelopeExtrema()->GetExtrema(pQuad->m_PosEnv);
+		if(!Extrema.m_Available)
+			return false;
+
+		// calculate clip region
+		if(!Extrema.m_Rotating)
+		{
+			for(int QuadIdPoint = 0; QuadIdPoint < 4; ++QuadIdPoint)
+			{
+				for(int Channel = 0; Channel < 2; ++Channel)
+				{
+					float OffsetMinimum = fx2f(pQuad->m_aPoints[QuadIdPoint][Channel]);
+					float OffsetMaximum = fx2f(pQuad->m_aPoints[QuadIdPoint][Channel]);
+
+					// calculate env offsets for every ungrouped quad
+					if(!QuadCluster.m_Grouped && pQuad->m_PosEnv >= 0)
+					{
+						OffsetMinimum += fx2f(Extrema.m_Minima[Channel]);
+						OffsetMaximum += fx2f(Extrema.m_Maxima[Channel]);
+					}
+					aQuadOffsetMin[Channel] = std::min(aQuadOffsetMin[Channel], OffsetMinimum);
+					aQuadOffsetMax[Channel] = std::max(aQuadOffsetMax[Channel], OffsetMaximum);
+				}
+			}
+		}
+		else
+		{
+			const CPoint &CenterFX = pQuad->m_aPoints[4];
+			vec2 Center(fx2f(CenterFX.x), fx2f(CenterFX.y));
+			float MaxDistance = 0;
+			for(int QuadIdPoint = 0; QuadIdPoint < 4; ++QuadIdPoint)
+			{
+				const CPoint &QuadPointFX = pQuad->m_aPoints[QuadIdPoint];
+				vec2 QuadPoint(fx2f(QuadPointFX.x), fx2f(QuadPointFX.y));
+				float Distance = length(Center - QuadPoint);
+				MaxDistance = std::max(Distance, MaxDistance);
+			}
+
+			for(int Channel = 0; Channel < 2; ++Channel)
+			{
+				float OffsetMinimum = Center[Channel] - MaxDistance;
+				float OffsetMaximum = Center[Channel] + MaxDistance;
+				if(!QuadCluster.m_Grouped && pQuad->m_PosEnv >= 0)
+				{
+					OffsetMinimum += fx2f(Extrema.m_Minima[Channel]);
+					OffsetMaximum += fx2f(Extrema.m_Maxima[Channel]);
+				}
+				aQuadOffsetMin[Channel] = std::min(aQuadOffsetMin[Channel], OffsetMinimum);
+				aQuadOffsetMax[Channel] = std::max(aQuadOffsetMax[Channel], OffsetMaximum);
+			}
+		}
+	}
+
+	// add env offsets for the quad group
+	if(QuadCluster.m_Grouped && QuadCluster.m_PosEnv >= 0)
+	{
+		const CEnvelopeExtrema::CEnvelopeExtremaItem &Extrema = m_pEnvelopeManager->EnvelopeExtrema()->GetExtrema(QuadCluster.m_PosEnv);
+
+		for(int Channel = 0; Channel < 2; ++Channel)
+		{
+			aQuadOffsetMin[Channel] += fx2f(Extrema.m_Minima[Channel]);
+			aQuadOffsetMax[Channel] += fx2f(Extrema.m_Maxima[Channel]);
+		}
+	}
+	return true;
+}
+
+void CRenderLayerQuads::CalculateClipping(CQuadCluster &QuadCluster)
+{
+	float aQuadOffsetMin[2];
+	float aQuadOffsetMax[2];
+
+	bool CreateClip = CalculateQuadClipping(QuadCluster, aQuadOffsetMin, aQuadOffsetMax);
+
+	if(!CreateClip)
+		return;
+
+	QuadCluster.m_ClipRegion = std::make_optional<CClipRegion>();
+	std::optional<CClipRegion> &ClipRegion = QuadCluster.m_ClipRegion;
+
+	// X channel
+	ClipRegion->m_X = aQuadOffsetMin[0];
+	ClipRegion->m_Width = aQuadOffsetMax[0] - aQuadOffsetMin[0];
+
+	// Y channel
+	ClipRegion->m_Y = aQuadOffsetMin[1];
+	ClipRegion->m_Height = aQuadOffsetMax[1] - aQuadOffsetMin[1];
+
+	// update layer clip
+	if(!m_LayerClip.has_value())
+	{
+		m_LayerClip = ClipRegion;
+	}
+	else
+	{
+		float ClipRight = std::max(ClipRegion->m_X + ClipRegion->m_Width, m_LayerClip->m_X + m_LayerClip->m_Width);
+		float ClipBottom = std::max(ClipRegion->m_Y + ClipRegion->m_Height, m_LayerClip->m_Y + m_LayerClip->m_Height);
+		m_LayerClip->m_X = std::min(ClipRegion->m_X, m_LayerClip->m_X);
+		m_LayerClip->m_Y = std::min(ClipRegion->m_Y, m_LayerClip->m_Y);
+		m_LayerClip->m_Width = ClipRight - m_LayerClip->m_X;
+		m_LayerClip->m_Height = ClipBottom - m_LayerClip->m_Y;
+	}
+}
+
+void CRenderLayerQuads::Render(const CRenderLayerParams &Params)
+{
+	UseTexture(GetTexture());
+
+	bool Force = Params.m_RenderType == ERenderType::RENDERTYPE_BACKGROUND_FORCE || Params.m_RenderType == ERenderType::RENDERTYPE_FULL_DESIGN;
+	float Alpha = Force ? 1.f : (100 - Params.m_EntityOverlayVal) / 100.0f;
+	Alpha *= Params.m_ExtraAlpha; // bestclient
+	if(!Graphics()->IsQuadBufferingEnabled() || !Params.m_TileAndQuadBuffering)
+	{
+		RenderMap()->ForceRenderQuads(m_pQuads, m_pLayerQuads->m_NumQuads, LAYERRENDERFLAG_TRANSPARENT, m_pEnvelopeManager->EnvelopeEval(), Alpha);
+	}
+	else
+	{
+		RenderQuadLayer(Alpha, Params);
+	}
+
+	if(Params.m_DebugRenderQuadClips && m_LayerClip.has_value())
+	{
+		char aDebugText[64];
+		str_format(aDebugText, sizeof(aDebugText), "Group %d, quad layer %d", m_GroupId, m_LayerId);
+		RenderMap()->RenderDebugClip(m_LayerClip->m_X, m_LayerClip->m_Y, m_LayerClip->m_Width, m_LayerClip->m_Height, ColorRGBA(1.0f, 0.0f, 0.5f, 1.0f), Params.m_Zoom, aDebugText);
+	}
+}
+
+bool CRenderLayerQuads::DoRender(const CRenderLayerParams &Params)
+{
+	// skip rendering anything but entities if we only want to render entities
+	if(Params.m_EntityOverlayVal == 100 && Params.m_RenderType != ERenderType::RENDERTYPE_BACKGROUND_FORCE)
+		return false;
+
+	// skip rendering if detail layers if not wanted
+	if(m_Flags & LAYERFLAG_DETAIL && !g_Config.m_GfxHighDetail && Params.m_RenderType != ERenderType::RENDERTYPE_FULL_DESIGN) // detail but no details
+		return false;
+
+	// this option only deactivates quads in the background
+	if(Params.m_RenderType == ERenderType::RENDERTYPE_BACKGROUND || Params.m_RenderType == ERenderType::RENDERTYPE_BACKGROUND_FORCE)
+	{
+		if(!g_Config.m_ClShowQuads)
+			return false;
+	}
+
+	return IsVisibleInClipRegion(m_LayerClip);
+}
+
+/****************
+ * Entity Layer *
+ ****************/
+// BASE
+CRenderLayerEntityBase::CRenderLayerEntityBase(int GroupId, int LayerId, int Flags, CMapItemLayerTilemap *pLayerTilemap) :
+	CRenderLayerTile(GroupId, LayerId, Flags, pLayerTilemap) {}
+
+bool CRenderLayerEntityBase::DoRender(const CRenderLayerParams &Params)
+{
+	// skip rendering if we render background force or full design
+	if(Params.m_RenderType == ERenderType::RENDERTYPE_BACKGROUND_FORCE || Params.m_RenderType == ERenderType::RENDERTYPE_FULL_DESIGN)
+		return false;
+
+	// skip rendering of entities if don't want them
+	if(!Params.m_EntityOverlayVal)
+		return false;
+
+	return true;
+}
+
+void CRenderLayerEntityBase::GetTileData(unsigned char *pIndex, unsigned char *pFlags, int *pAngleRotate, unsigned int x, unsigned int y, int CurOverlay) const
+{
+	CRenderLayerTile::GetTileData(pIndex, pFlags, pAngleRotate, x, y, CurOverlay);
+	// Keep the legacy atlas-based option when entity contour rounding is off;
+	// applying both would round the freeze artwork twice.
+	if(g_Config.m_BcEntitiesRounding > 0 || g_Config.m_FcFreezeRounding <= 0 || (*pIndex != TILE_FREEZE && *pIndex != TILE_DFREEZE && *pIndex != TILE_LFREEZE))
+		return;
+
+	// Outside the map the renderer repeats the edge row/column, so neighbors
+	// are clamped to the map like that border. Treating them as empty rounded
+	// the outer corners of edge tiles, and the border copies of those tiles
+	// then showed a row of notches along the map edge.
+	const auto ClampedIndex = [&](int TileX, int TileY) {
+		TileX = std::clamp(TileX, 0, m_pLayerTilemap->m_Width - 1);
+		TileY = std::clamp(TileY, 0, m_pLayerTilemap->m_Height - 1);
+		return (int)m_pTiles[TileY * m_pLayerTilemap->m_Width + TileX].m_Index;
+	};
+	// Prefer the shared entity map: it also sees freeze/solid in the other
+	// entity layers (game + front), so their shared edge stays straight.
+	// Freedom: use the game/front material, not the visible type: a teleporter
+	// over a freeze tile does not end the freeze (its artwork is see-through),
+	// so treating it as empty cut a rounded notch into a continuous freeze band.
+	const auto IsFreeze = [&](int TileX, int TileY) {
+		if(m_pEntityRegions && !m_pEntityRegions->m_vBaseTypes.empty())
+			return m_pEntityRegions->BaseType(TileX, TileY) == CEntityRegions::FREEZE;
+		const int Index = ClampedIndex(TileX, TileY);
+		return Index == TILE_FREEZE || Index == TILE_DFREEZE || Index == TILE_LFREEZE;
+	};
+	const auto IsSolid = [&](int TileX, int TileY) {
+		if(m_pEntityRegions && !m_pEntityRegions->m_vBaseTypes.empty())
+			return m_pEntityRegions->BaseType(TileX, TileY) == CEntityRegions::SOLID;
+		const int Index = ClampedIndex(TileX, TileY);
+		return Index == TILE_SOLID || Index == TILE_NOHOOK;
+	};
+	const auto CanRoundCorner = [&](int SideX, int SideY, int DiagonalX, int DiagonalY) {
+		return !IsFreeze(SideX, SideY) && !IsFreeze(DiagonalX, DiagonalY) &&
+		       !IsSolid(SideX, SideY) && !IsSolid(DiagonalX, DiagonalY);
+	};
+
+	const int TileX = x;
+	const int TileY = y;
+	unsigned char CornerMask = 0;
+	if(CanRoundCorner(TileX - 1, TileY, TileX - 1, TileY - 1) &&
+		CanRoundCorner(TileX, TileY - 1, TileX - 1, TileY - 1))
+		CornerMask |= 1;
+	if(CanRoundCorner(TileX + 1, TileY, TileX + 1, TileY - 1) &&
+		CanRoundCorner(TileX, TileY - 1, TileX + 1, TileY - 1))
+		CornerMask |= 2;
+	if(CanRoundCorner(TileX - 1, TileY, TileX - 1, TileY + 1) &&
+		CanRoundCorner(TileX, TileY + 1, TileX - 1, TileY + 1))
+		CornerMask |= 4;
+	if(CanRoundCorner(TileX + 1, TileY, TileX + 1, TileY + 1) &&
+		CanRoundCorner(TileX, TileY + 1, TileX + 1, TileY + 1))
+		CornerMask |= 8;
+
+	*pIndex = m_pMapImages->GetFreezeTileVariant(*pIndex, CornerMask);
+}
+
+int CRenderLayerEntityBase::LegacyFreezeSignature() const
+{
+	if(g_Config.m_BcEntitiesRounding > 0 || g_Config.m_FcFreezeRounding <= 0)
+		return 0;
+	// The variant slots depend on the entities mod type and masking, which can
+	// change after the map was uploaded (e.g. when the server info arrives).
+	unsigned Signature = 1;
+	for(const int FreezeTile : {TILE_FREEZE, TILE_DFREEZE, TILE_LFREEZE})
+	{
+		Signature = Signature * 257u + m_pMapImages->GetFreezeTileVariant(FreezeTile, 1);
+		Signature = Signature * 257u + m_pMapImages->GetFreezeTileVariant(FreezeTile, 15);
+	}
+	// Never 0, which means "legacy rounding off"
+	return (int)(Signature | 1u);
+}
+
+const CTile *CRenderLayerEntityBase::NoBufferTiles()
+{
+	// OpenGL 1.x has no tile buffer, so the rounded freeze variants that
+	// GetTileData() bakes into the buffer would never be drawn. Build a copy of
+	// the layer with the variant indices instead and rebuild it when they change.
+	const int Signature = LegacyFreezeSignature();
+	if(Signature == 0 || !m_pTiles)
+	{
+		if(!m_vNoBufferRoundedTiles.empty())
+		{
+			m_vNoBufferRoundedTiles.clear();
+			m_vNoBufferRoundedTiles.shrink_to_fit();
+		}
+		m_NoBufferRoundedSignature = 0;
+		return m_pTiles;
+	}
+	const size_t Count = (size_t)m_pLayerTilemap->m_Width * m_pLayerTilemap->m_Height;
+	if(Signature != m_NoBufferRoundedSignature || m_vNoBufferRoundedTiles.size() != Count)
+	{
+		m_vNoBufferRoundedTiles.assign(m_pTiles, m_pTiles + Count);
+		for(int y = 0; y < m_pLayerTilemap->m_Height; ++y)
+		{
+			for(int x = 0; x < m_pLayerTilemap->m_Width; ++x)
+			{
+				CTile &Tile = m_vNoBufferRoundedTiles[(size_t)y * m_pLayerTilemap->m_Width + x];
+				if(Tile.m_Index != TILE_FREEZE && Tile.m_Index != TILE_DFREEZE && Tile.m_Index != TILE_LFREEZE)
+					continue;
+				unsigned char Index = Tile.m_Index, Flags = Tile.m_Flags;
+				int Angle = 0;
+				CRenderLayerEntityBase::GetTileData(&Index, &Flags, &Angle, x, y, 0);
+				Tile.m_Index = Index;
+			}
+		}
+		m_NoBufferRoundedSignature = Signature;
+	}
+	return m_vNoBufferRoundedTiles.data();
+}
+
+IGraphics::CTextureHandle CRenderLayerEntityBase::GetTexture() const
+{
+	return m_pMapImages->GetEntities(MAP_IMAGE_ENTITY_LAYER_TYPE_ALL_EXCEPT_SWITCH);
+}
+
+// GAME
+CRenderLayerEntityGame::CRenderLayerEntityGame(int GroupId, int LayerId, int Flags, CMapItemLayerTilemap *pLayerTilemap) :
+	CRenderLayerEntityBase(GroupId, LayerId, Flags, pLayerTilemap) {}
+
+void CRenderLayerEntityGame::Init()
+{
+	InitCallback();
+	UploadTileData(m_VisualTiles, 0, false, true);
+}
+
+void CRenderLayerEntityGame::RenderTileLayerWithTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	if(Params.m_RenderTileBorder)
+		RenderKillTileBorder(Color.Multiply(GetDeathBorderColor()));
+	RenderTileLayer(Color, Params);
+}
+
+void CRenderLayerEntityGame::RenderTileLayerNoTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	CTile *pTiles = const_cast<CTile *>(NoBufferTiles());
+	Graphics()->BlendNone();
+	RenderMap()->RenderTilemap(pTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_OPAQUE);
+	Graphics()->BlendNormal();
+
+	if(Params.m_RenderTileBorder)
+	{
+		RenderMap()->RenderTileRectangle(-BorderRenderDistance, -BorderRenderDistance, m_pLayerTilemap->m_Width + 2 * BorderRenderDistance, m_pLayerTilemap->m_Height + 2 * BorderRenderDistance,
+			TILE_AIR, TILE_DEATH, // display air inside, death outside
+			32.0f, Color.Multiply(GetDeathBorderColor()), TILERENDERFLAG_EXTEND | LAYERRENDERFLAG_TRANSPARENT);
+	}
+
+	RenderMap()->RenderTilemap(pTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_TRANSPARENT);
+}
+
+ColorRGBA CRenderLayerEntityGame::GetDeathBorderColor() const
+{
+	// draw kill tiles outside the entity clipping rectangle
+	// slow blinking to hint that it's not a part of the map
+	float Seconds = time_get() / (float)time_freq();
+	float Alpha = 0.3f + 0.35f * (1.f + std::sin(2.f * pi * Seconds / 3.f));
+	return ColorRGBA(1.f, 1.f, 1.f, Alpha);
+}
+
+// FRONT
+CRenderLayerEntityFront::CRenderLayerEntityFront(int GroupId, int LayerId, int Flags, CMapItemLayerTilemap *pLayerTilemap) :
+	CRenderLayerEntityBase(GroupId, LayerId, Flags, pLayerTilemap) {}
+
+int CRenderLayerEntityFront::GetDataIndex() const
+{
+	return m_pLayerTilemap->m_Front;
+}
+
+// TELE
+CRenderLayerEntityTele::CRenderLayerEntityTele(int GroupId, int LayerId, int Flags, CMapItemLayerTilemap *pLayerTilemap) :
+	CRenderLayerEntityBase(GroupId, LayerId, Flags, pLayerTilemap) {}
+
+int CRenderLayerEntityTele::GetDataIndex() const
+{
+	return m_pLayerTilemap->m_Tele;
+}
+
+void CRenderLayerEntityTele::Init()
+{
+	InitCallback();
+	UploadTileData(m_VisualTiles, 0, false);
+	UploadTileData(m_VisualTeleNumbers, 1, false);
+}
+
+void CRenderLayerEntityTele::ReuploadRoundedOverlays()
+{
+	if(m_VisualTeleNumbers)
+		m_VisualTeleNumbers->Unload();
+	UploadTileData(m_VisualTeleNumbers, 1, false);
+}
+
+void CRenderLayerEntityTele::InitTileData()
+{
+	m_pTeleTiles = GetData<CTeleTile>();
+}
+
+void CRenderLayerEntityTele::Unload()
+{
+	CRenderLayerTile::Unload();
+	if(m_VisualTeleNumbers.has_value())
+	{
+		m_VisualTeleNumbers->Unload();
+		m_VisualTeleNumbers = std::nullopt;
+	}
+}
+
+void CRenderLayerEntityTele::RenderTileLayerWithTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	RenderTileLayer(Color, Params);
+	if(Params.m_RenderText)
+	{
+		Graphics()->TextureSet(m_pMapImages->GetOverlayCenter());
+		RenderTileLayer(Color, Params, &m_VisualTeleNumbers.value());
+	}
+}
+
+void CRenderLayerEntityTele::RenderTileLayerNoTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	// the rounded TP variants for the tiles, the original types for the numbers
+	CTeleTile *pTiles = const_cast<CTeleTile *>(NoBufferTeleTiles());
+	Graphics()->BlendNone();
+	RenderMap()->RenderTelemap(pTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_OPAQUE);
+	Graphics()->BlendNormal();
+	RenderMap()->RenderTelemap(pTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_TRANSPARENT);
+	int OverlayRenderFlags = (Params.m_RenderText ? OVERLAYRENDERFLAG_TEXT : 0) | (Params.m_RenderInvalidTiles ? OVERLAYRENDERFLAG_EDITOR : 0);
+	RenderMap()->RenderTeleOverlay(m_pTeleTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, OverlayRenderFlags, Color.a);
+}
+
+void CRenderLayerEntityTele::GetTileData(unsigned char *pIndex, unsigned char *pFlags, int *pAngleRotate, unsigned int x, unsigned int y, int CurOverlay) const
+{
+	*pIndex = m_pTeleTiles[y * m_pLayerTilemap->m_Width + x].m_Type;
+	*pFlags = 0;
+	if(CurOverlay == 1)
+	{
+		if(IsTeleTileNumberUsedAny(*pIndex))
+			*pIndex = m_pTeleTiles[y * m_pLayerTilemap->m_Width + x].m_Number;
+		else
+			*pIndex = 0;
+	}
+	else
+	{
+		*pIndex = RoundedTeleVariant(*pIndex, x, y);
+	}
+}
+
+IGraphics::CTextureHandle CRenderLayerEntityTele::GetTexture() const
+{
+	return m_pMapImages->GetTeleEntities();
+}
+
+// Freedom: a teleporter tile (all but the yellow "to" ones) rounds its corners exactly like a freeze
+// tile: the same cut variants and the same rule. A corner is rounded when neither side neighbour nor
+// the diagonal one is a teleporter tile (of any kind) or a solid tile.
+unsigned char CRenderLayerEntityTele::RoundedTeleVariant(unsigned char Index, int TileX, int TileY) const
+{
+	if(!IsValidTeleTile(Index) || Index == TILE_TELEOUT || Index == TILE_TELECHECKOUT)
+		return Index;
+	if(g_Config.m_BcEntitiesRounding > 0 || g_Config.m_FcTeleRounding <= 0)
+		return Index;
+
+	// outside the map the renderer repeats the edge tiles, so the neighbours are clamped like that
+	const int Width = m_pLayerTilemap->m_Width, Height = m_pLayerTilemap->m_Height;
+	const auto IsTp = [&](int X, int Y) {
+		X = std::clamp(X, 0, Width - 1);
+		Y = std::clamp(Y, 0, Height - 1);
+		return m_pTeleTiles[Y * Width + X].m_Type != 0;
+	};
+	const auto IsSolid = [&](int X, int Y) {
+		return m_pEntityRegions && !m_pEntityRegions->m_vBaseTypes.empty() && m_pEntityRegions->BaseType(X, Y) == CEntityRegions::SOLID;
+	};
+	const auto CanRoundCorner = [&](int SideX, int SideY, int DiagonalX, int DiagonalY) {
+		return !IsTp(SideX, SideY) && !IsTp(DiagonalX, DiagonalY) &&
+		       !IsSolid(SideX, SideY) && !IsSolid(DiagonalX, DiagonalY);
+	};
+
+	unsigned char CornerMask = 0;
+	if(CanRoundCorner(TileX - 1, TileY, TileX - 1, TileY - 1) &&
+		CanRoundCorner(TileX, TileY - 1, TileX - 1, TileY - 1))
+		CornerMask |= 1;
+	if(CanRoundCorner(TileX + 1, TileY, TileX + 1, TileY - 1) &&
+		CanRoundCorner(TileX, TileY - 1, TileX + 1, TileY - 1))
+		CornerMask |= 2;
+	if(CanRoundCorner(TileX - 1, TileY, TileX - 1, TileY + 1) &&
+		CanRoundCorner(TileX, TileY + 1, TileX - 1, TileY + 1))
+		CornerMask |= 4;
+	if(CanRoundCorner(TileX + 1, TileY, TileX + 1, TileY + 1) &&
+		CanRoundCorner(TileX, TileY + 1, TileX + 1, TileY + 1))
+		CornerMask |= 8;
+
+	return m_pMapImages->GetTeleTileVariant(Index, CornerMask);
+}
+
+int CRenderLayerEntityTele::LegacyFreezeSignature() const
+{
+	if(g_Config.m_BcEntitiesRounding > 0 || g_Config.m_FcTeleRounding <= 0)
+		return 0;
+	// the variant slots can change after the map was uploaded (entities mod, masking)
+	unsigned Signature = 1;
+	for(const int TpTile : {TILE_TELEINEVIL, TILE_TELEINWEAPON, TILE_TELEINHOOK, TILE_TELEIN, TILE_TELECHECK, TILE_TELECHECKIN, TILE_TELECHECKINEVIL})
+	{
+		Signature = Signature * 257u + m_pMapImages->GetTeleTileVariant(TpTile, 1);
+		Signature = Signature * 257u + m_pMapImages->GetTeleTileVariant(TpTile, 15);
+	}
+	// never 0, which means "TP rounding off"
+	return (int)(Signature | 1u);
+}
+
+const CTeleTile *CRenderLayerEntityTele::NoBufferTeleTiles()
+{
+	// OpenGL 1.x has no tile buffer: draw a copy of the layer with the rounded TP variants
+	const int Signature = LegacyFreezeSignature();
+	if(Signature == 0 || !m_pTeleTiles)
+	{
+		if(!m_vNoBufferRoundedTeleTiles.empty())
+		{
+			m_vNoBufferRoundedTeleTiles.clear();
+			m_vNoBufferRoundedTeleTiles.shrink_to_fit();
+		}
+		m_NoBufferTeleSignature = 0;
+		return m_pTeleTiles;
+	}
+	const size_t Count = (size_t)m_pLayerTilemap->m_Width * m_pLayerTilemap->m_Height;
+	if(Signature != m_NoBufferTeleSignature || m_vNoBufferRoundedTeleTiles.size() != Count)
+	{
+		m_vNoBufferRoundedTeleTiles.assign(m_pTeleTiles, m_pTeleTiles + Count);
+		for(int y = 0; y < m_pLayerTilemap->m_Height; ++y)
+		{
+			for(int x = 0; x < m_pLayerTilemap->m_Width; ++x)
+			{
+				CTeleTile &Tile = m_vNoBufferRoundedTeleTiles[(size_t)y * m_pLayerTilemap->m_Width + x];
+				Tile.m_Type = RoundedTeleVariant(Tile.m_Type, x, y);
+			}
+		}
+		m_NoBufferTeleSignature = Signature;
+	}
+	return m_vNoBufferRoundedTeleTiles.data();
+}
+
+// SPEEDUP
+CRenderLayerEntitySpeedup::CRenderLayerEntitySpeedup(int GroupId, int LayerId, int Flags, CMapItemLayerTilemap *pLayerTilemap) :
+	CRenderLayerEntityBase(GroupId, LayerId, Flags, pLayerTilemap) {}
+
+IGraphics::CTextureHandle CRenderLayerEntitySpeedup::GetTexture() const
+{
+	return m_pMapImages->GetSpeedupArrow();
+}
+
+int CRenderLayerEntitySpeedup::GetDataIndex() const
+{
+	return m_pLayerTilemap->m_Speedup;
+}
+
+void CRenderLayerEntitySpeedup::Init()
+{
+	InitCallback();
+	UploadTileData(m_VisualTiles, 0, true);
+	UploadTileData(m_VisualForce, 1, false);
+	UploadTileData(m_VisualMaxSpeed, 2, false);
+}
+
+void CRenderLayerEntitySpeedup::InitTileData()
+{
+	m_pSpeedupTiles = GetData<CSpeedupTile>();
+}
+
+void CRenderLayerEntitySpeedup::Unload()
+{
+	CRenderLayerTile::Unload();
+	if(m_VisualForce.has_value())
+	{
+		m_VisualForce->Unload();
+		m_VisualForce = std::nullopt;
+	}
+	if(m_VisualMaxSpeed.has_value())
+	{
+		m_VisualMaxSpeed->Unload();
+		m_VisualMaxSpeed = std::nullopt;
+	}
+}
+
+void CRenderLayerEntitySpeedup::GetTileData(unsigned char *pIndex, unsigned char *pFlags, int *pAngleRotate, unsigned int x, unsigned int y, int CurOverlay) const
+{
+	*pIndex = m_pSpeedupTiles[y * m_pLayerTilemap->m_Width + x].m_Type;
+	unsigned char Force = m_pSpeedupTiles[y * m_pLayerTilemap->m_Width + x].m_Force;
+	unsigned char MaxSpeed = m_pSpeedupTiles[y * m_pLayerTilemap->m_Width + x].m_MaxSpeed;
+	*pFlags = 0;
+	*pAngleRotate = m_pSpeedupTiles[y * m_pLayerTilemap->m_Width + x].m_Angle;
+	if((Force == 0 && *pIndex == TILE_SPEED_BOOST_OLD) || (Force == 0 && MaxSpeed == 0 && *pIndex == TILE_SPEED_BOOST) || !IsValidSpeedupTile(*pIndex))
+		*pIndex = 0;
+	else if(CurOverlay == 1)
+		*pIndex = Force;
+	else if(CurOverlay == 2)
+		*pIndex = MaxSpeed;
+}
+
+void CRenderLayerEntitySpeedup::RenderTileLayerWithTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	// draw arrow -- clamp to the edge of the arrow image
+	Graphics()->WrapClamp();
+	UseTexture(GetTexture());
+	RenderTileLayer(Color, Params);
+	Graphics()->WrapNormal();
+
+	if(Params.m_RenderText)
+	{
+		Graphics()->TextureSet(m_pMapImages->GetOverlayBottom());
+		RenderTileLayer(Color, Params, &m_VisualForce.value());
+		Graphics()->TextureSet(m_pMapImages->GetOverlayTop());
+		RenderTileLayer(Color, Params, &m_VisualMaxSpeed.value());
+	}
+}
+
+void CRenderLayerEntitySpeedup::RenderTileLayerNoTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	int OverlayRenderFlags = (Params.m_RenderText ? OVERLAYRENDERFLAG_TEXT : 0) | (Params.m_RenderInvalidTiles ? OVERLAYRENDERFLAG_EDITOR : 0);
+	RenderMap()->RenderSpeedupOverlay(m_pSpeedupTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, OverlayRenderFlags, Color.a);
+}
+
+// SWITCH
+CRenderLayerEntitySwitch::CRenderLayerEntitySwitch(int GroupId, int LayerId, int Flags, CMapItemLayerTilemap *pLayerTilemap) :
+	CRenderLayerEntityBase(GroupId, LayerId, Flags, pLayerTilemap) {}
+
+IGraphics::CTextureHandle CRenderLayerEntitySwitch::GetTexture() const
+{
+	return m_pMapImages->GetEntities(MAP_IMAGE_ENTITY_LAYER_TYPE_SWITCH);
+}
+
+int CRenderLayerEntitySwitch::GetDataIndex() const
+{
+	return m_pLayerTilemap->m_Switch;
+}
+
+void CRenderLayerEntitySwitch::Init()
+{
+	InitCallback();
+	UploadTileData(m_VisualTiles, 0, false);
+	UploadTileData(m_VisualSwitchNumberTop, 1, false);
+	UploadTileData(m_VisualSwitchNumberBottom, 2, false);
+}
+
+void CRenderLayerEntitySwitch::ReuploadRoundedOverlays()
+{
+	if(m_VisualSwitchNumberTop)
+		m_VisualSwitchNumberTop->Unload();
+	if(m_VisualSwitchNumberBottom)
+		m_VisualSwitchNumberBottom->Unload();
+	UploadTileData(m_VisualSwitchNumberTop, 1, false);
+	UploadTileData(m_VisualSwitchNumberBottom, 2, false);
+}
+
+void CRenderLayerEntitySwitch::InitTileData()
+{
+	m_pSwitchTiles = GetData<CSwitchTile>();
+}
+
+void CRenderLayerEntitySwitch::Unload()
+{
+	CRenderLayerTile::Unload();
+	if(m_VisualSwitchNumberTop.has_value())
+	{
+		m_VisualSwitchNumberTop->Unload();
+		m_VisualSwitchNumberTop = std::nullopt;
+	}
+	if(m_VisualSwitchNumberBottom.has_value())
+	{
+		m_VisualSwitchNumberBottom->Unload();
+		m_VisualSwitchNumberBottom = std::nullopt;
+	}
+}
+
+void CRenderLayerEntitySwitch::GetTileData(unsigned char *pIndex, unsigned char *pFlags, int *pAngleRotate, unsigned int x, unsigned int y, int CurOverlay) const
+{
+	*pFlags = 0;
+	*pIndex = m_pSwitchTiles[y * m_pLayerTilemap->m_Width + x].m_Type;
+	if(CurOverlay == 0)
+	{
+		*pFlags = m_pSwitchTiles[y * m_pLayerTilemap->m_Width + x].m_Flags;
+		if(*pIndex == TILE_SWITCHTIMEDOPEN)
+			*pIndex = 8;
+	}
+	else if(CurOverlay == 1)
+		*pIndex = m_pSwitchTiles[y * m_pLayerTilemap->m_Width + x].m_Number;
+	else if(CurOverlay == 2)
+		*pIndex = m_pSwitchTiles[y * m_pLayerTilemap->m_Width + x].m_Delay;
+}
+
+void CRenderLayerEntitySwitch::RenderTileLayerWithTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	RenderTileLayer(Color, Params);
+	if(Params.m_RenderText)
+	{
+		Graphics()->TextureSet(m_pMapImages->GetOverlayTop());
+		RenderTileLayer(Color, Params, &m_VisualSwitchNumberTop.value());
+		Graphics()->TextureSet(m_pMapImages->GetOverlayBottom());
+		RenderTileLayer(Color, Params, &m_VisualSwitchNumberBottom.value());
+	}
+}
+
+void CRenderLayerEntitySwitch::RenderTileLayerNoTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	Graphics()->BlendNone();
+	RenderMap()->RenderSwitchmap(m_pSwitchTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_OPAQUE);
+	Graphics()->BlendNormal();
+	RenderMap()->RenderSwitchmap(m_pSwitchTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_TRANSPARENT);
+	int OverlayRenderFlags = (Params.m_RenderText ? OVERLAYRENDERFLAG_TEXT : 0) | (Params.m_RenderInvalidTiles ? OVERLAYRENDERFLAG_EDITOR : 0);
+	RenderMap()->RenderSwitchOverlay(m_pSwitchTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, OverlayRenderFlags, Color.a);
+}
+
+// TUNE
+CRenderLayerEntityTune::CRenderLayerEntityTune(int GroupId, int LayerId, int Flags, CMapItemLayerTilemap *pLayerTilemap) :
+	CRenderLayerEntityBase(GroupId, LayerId, Flags, pLayerTilemap) {}
+
+IGraphics::CTextureHandle CRenderLayerEntityTune::GetTexture() const
+{
+	return m_pMapImages->GetTuneColors();
+}
+
+void CRenderLayerEntityTune::GetTileData(unsigned char *pIndex, unsigned char *pFlags, int *pAngleRotate, unsigned int x, unsigned int y, int CurOverlay) const
+{
+	const unsigned char Number = m_pTuneTiles[y * m_pLayerTilemap->m_Width + x].m_Number;
+	unsigned char Index = 0;
+
+	if(Number != 0)
+	{
+		// assign color index instead of tune number for higher color distance
+		Index = m_TuneColorMapper.TuneNumberToColorIndex(Number);
+	}
+
+	*pIndex = Index;
+	*pFlags = 0;
+}
+
+void CRenderLayerEntityTune::Init()
+{
+	m_TuneColorMapper.Reset();
+	CRenderLayerTile::Init();
+}
+
+int CRenderLayerEntityTune::GetDataIndex() const
+{
+	return m_pLayerTilemap->m_Tune;
+}
+
+void CRenderLayerEntityTune::InitTileData()
+{
+	m_pTuneTiles = GetData<CTuneTile>();
+}
+
+void CRenderLayerEntityTune::RenderTileLayerNoTileBuffer(const ColorRGBA &Color, const CRenderLayerParams &Params)
+{
+	Graphics()->BlendNone();
+	RenderMap()->RenderTunemap(m_pTuneTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_OPAQUE, &m_TuneColorMapper);
+	Graphics()->BlendNormal();
+	RenderMap()->RenderTunemap(m_pTuneTiles, m_pLayerTilemap->m_Width, m_pLayerTilemap->m_Height, 32.0f, Color, (Params.m_RenderTileBorder ? TILERENDERFLAG_EXTEND : 0) | LAYERRENDERFLAG_TRANSPARENT, &m_TuneColorMapper);
+}

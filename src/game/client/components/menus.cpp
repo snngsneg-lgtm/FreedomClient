@@ -1,0 +1,3300 @@
+/* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
+/* If you are missing that file, acquire a complete release at teeworlds.com.                */
+
+#include "menus.h"
+
+#include <base/color.h>
+#include <base/dbg.h>
+#include <base/fs.h>
+#include <base/log.h>
+#include <base/str.h>
+#include <base/time.h>
+#include <base/vmath.h>
+
+#include <engine/client.h>
+#include <engine/client/updater.h>
+#include <engine/config.h>
+#include <engine/editor.h>
+#include <engine/font_icons.h>
+#include <engine/friends.h>
+#include <engine/gfx/image_manipulation.h>
+#include <engine/graphics.h>
+#include <engine/keys.h>
+#include <engine/serverbrowser.h>
+#include <engine/shared/config.h>
+#include <engine/storage.h>
+#include <engine/textrender.h>
+
+#include <generated/client_data.h>
+#include <generated/protocol.h>
+
+#include <game/client/animstate.h>
+#include <game/client/components/bestclient/ui_theme/widgets.h>
+#include <game/client/components/binds.h>
+#include <game/client/components/console.h>
+#include <game/client/components/key_binder.h>
+#include <game/client/components/menu_background.h>
+#include <game/client/components/sounds.h>
+#include <game/client/gameclient.h>
+#include <game/client/ui_listbox.h>
+#include <game/localization.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <vector>
+
+using namespace std::chrono_literals;
+
+ColorRGBA CMenus::ms_GuiColor;
+ColorRGBA CMenus::ms_ColorTabbarInactiveOutgame;
+ColorRGBA CMenus::ms_ColorTabbarActiveOutgame;
+ColorRGBA CMenus::ms_ColorTabbarHoverOutgame;
+ColorRGBA CMenus::ms_ColorTabbarInactive;
+ColorRGBA CMenus::ms_ColorTabbarActive = ColorRGBA(0, 0, 0, 0.5f);
+ColorRGBA CMenus::ms_ColorTabbarHover;
+ColorRGBA CMenus::ms_ColorTabbarInactiveIngame;
+ColorRGBA CMenus::ms_ColorTabbarActiveIngame;
+ColorRGBA CMenus::ms_ColorTabbarHoverIngame;
+
+float CMenus::ms_ButtonHeight = 25.0f;
+float CMenus::ms_ListheaderHeight = 17.0f;
+
+CMenus::CMenus()
+{
+	m_Popup = POPUP_NONE;
+	m_MenuPage = 0;
+	m_GamePage = PAGE_GAME;
+
+	m_NeedRestartGraphics = false;
+	m_NeedRestartSound = false;
+	m_NeedSendinfo = false;
+	m_NeedSendDummyinfo = false;
+	m_MenuActive = true;
+	m_ShowStart = true;
+
+	str_copy(m_aCurrentDemoFolder, "demos");
+	m_DemolistStorageType = IStorage::TYPE_ALL;
+
+	m_DemoPlayerState = DEMOPLAYER_NONE;
+	m_Dummy = false;
+
+	for(SUIAnimator &Animator : m_aAnimatorsSettingsTab)
+	{
+		Animator.m_YOffset = -2.5f;
+		Animator.m_HOffset = 5.0f;
+		Animator.m_WOffset = 5.0f;
+		Animator.m_RepositionLabel = true;
+	}
+
+	for(SUIAnimator &Animator : m_aAnimatorsBigPage)
+	{
+		Animator.m_YOffset = -5.0f;
+		Animator.m_HOffset = 5.0f;
+	}
+
+	for(SUIAnimator &Animator : m_aAnimatorsSmallPage)
+	{
+		Animator.m_YOffset = -2.5f;
+		Animator.m_HOffset = 2.5f;
+	}
+
+	m_PasswordInput.SetBuffer(g_Config.m_Password, sizeof(g_Config.m_Password));
+	m_PasswordInput.SetHidden(true);
+}
+
+int CMenus::DoButton_Toggle(const void *pId, int Checked, const CUIRect *pRect, bool Active, const unsigned Flags)
+{
+	Graphics()->TextureSet(g_pData->m_aImages[IMAGE_GUIBUTTONS].m_Id);
+	Graphics()->QuadsBegin();
+	if(!Active)
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 0.5f);
+	Graphics()->SelectSprite(Checked ? SPRITE_GUIBUTTON_ON : SPRITE_GUIBUTTON_OFF);
+	IGraphics::CQuadItem QuadItem(pRect->x, pRect->y, pRect->w, pRect->h);
+	Graphics()->QuadsDrawTL(&QuadItem, 1);
+	if(Ui()->HotItem() == pId && Active)
+	{
+		Graphics()->SelectSprite(SPRITE_GUIBUTTON_HOVER);
+		QuadItem = IGraphics::CQuadItem(pRect->x, pRect->y, pRect->w, pRect->h);
+		Graphics()->QuadsDrawTL(&QuadItem, 1);
+	}
+	Graphics()->QuadsEnd();
+
+	return Active ? Ui()->DoButtonLogic(pId, Checked, pRect, Flags) : 0;
+}
+
+int CMenus::DoButton_Menu(CButtonContainer *pButtonContainer, const char *pText, int Checked, const CUIRect *pRect, const unsigned Flags, const char *pImageName, int Corners, float Rounding, float FontFactor, ColorRGBA Color)
+{
+	CUIRect Text = *pRect;
+
+	// Freedom style: soft rounded glassy button with a thin outline (visual only)
+	if(CUi::FreedomLook() && pImageName == nullptr)
+	{
+		const bool Hot = Ui()->HotItem() == pButtonContainer;
+		const bool Pressed = Ui()->CheckActiveItem(pButtonContainer);
+		const float HoverAnim = Ui()->HoverAnimation(pButtonContainer, Hot || Pressed);
+		// shape never changes (hover/press only change the color)
+		const CUIRect Shape = *pRect;
+		// same look as the active tab of the Freedom tab bar: full pill
+		const float R = Shape.h / 2.0f;
+		float FillAlpha = (Checked ? 0.22f : 0.12f) + 0.07f * HoverAnim;
+		if(Pressed)
+			FillAlpha -= 0.04f;
+		// keep meaningful colors (e.g. green "server running", red warnings) as a tint
+		const bool Tinted = !Checked && (absolute(Color.r - Color.g) > 0.05f || absolute(Color.g - Color.b) > 0.05f);
+		// the solid white "selected" pill belongs to the menu redesign; without it the
+		// Freedom page keeps its original look (selected = just a brighter glass pill)
+		const bool WhiteSelected = Checked && CUi::MenuRedesign();
+		if(WhiteSelected)
+			// selected: crisp solid white pill with dark text
+			Shape.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.9f + 0.07f * HoverAnim), Corners, R);
+		else if(Checked)
+			Shape.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, FillAlpha), Corners, R);
+		else if(Tinted)
+			Shape.Draw(ColorRGBA(Color.r, Color.g, Color.b, FillAlpha + 0.18f), Corners, R);
+		else
+			Shape.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, FillAlpha), Corners, R);
+
+		Text.HMargin(pRect->h >= 20.0f ? 2.0f : 1.0f, &Text);
+		Text.HMargin((Text.h * FontFactor) / 2.0f, &Text);
+		if(WhiteSelected)
+		{
+			// dark text on the white pill: no outline, it shows up as a gray smudge around the letters
+			TextRender()->TextColor(0.06f, 0.06f, 0.08f, 1.0f);
+			TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
+		}
+		else
+			TextRender()->TextColor(1.0f, 1.0f, 1.0f, Checked ? 1.0f : 0.82f + 0.18f * HoverAnim);
+		Ui()->DoLabel(&Text, pText, Text.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
+		return Ui()->DoButtonLogic(pButtonContainer, Checked, pRect, Flags);
+	}
+
+	if(Checked)
+		Color = ColorRGBA(0.6f, 0.6f, 0.6f, 0.5f);
+	else // TClient, why was this not here? ig they never use "checked" anywhere important
+		Color.a *= Ui()->ButtonColorMul(pButtonContainer);
+
+	pRect->Draw(Color, Corners, Rounding);
+
+	if(pImageName)
+	{
+		CUIRect Image;
+		pRect->VSplitRight(pRect->h * 4.0f, &Text, &Image); // always correct ratio for image
+
+		// render image
+		const CMenuImage *pImage = FindMenuImage(pImageName);
+		if(pImage)
+		{
+			Graphics()->TextureSet(Ui()->HotItem() == pButtonContainer ? pImage->m_OrgTexture : pImage->m_GreyTexture);
+			Graphics()->WrapClamp();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			IGraphics::CQuadItem QuadItem(Image.x, Image.y, Image.w, Image.h);
+			Graphics()->QuadsDrawTL(&QuadItem, 1);
+			Graphics()->QuadsEnd();
+			Graphics()->WrapNormal();
+		}
+	}
+
+	Text.HMargin(pRect->h >= 20.0f ? 2.0f : 1.0f, &Text);
+	Text.HMargin((Text.h * FontFactor) / 2.0f, &Text);
+	Ui()->DoLabel(&Text, pText, Text.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
+
+	return Ui()->DoButtonLogic(pButtonContainer, Checked, pRect, Flags);
+}
+
+int CMenus::DoButton_MenuTab(CButtonContainer *pButtonContainer, const char *pText, int Checked, const CUIRect *pRect, int Corners, SUIAnimator *pAnimator, const ColorRGBA *pDefaultColor, const ColorRGBA *pActiveColor, const ColorRGBA *pHoverColor, float EdgeRounding, const CCommunityIcon *pCommunityIcon)
+{
+	const bool MouseInside = Ui()->HotItem() == pButtonContainer;
+	CUIRect Rect = *pRect;
+
+	if(pAnimator != nullptr)
+	{
+		auto Time = time_get_nanoseconds();
+
+		if(pAnimator->m_Time + 100ms < Time)
+		{
+			pAnimator->m_Value = pAnimator->m_Active ? 1 : 0;
+			pAnimator->m_Time = Time;
+		}
+
+		pAnimator->m_Active = Checked || MouseInside;
+
+		if(pAnimator->m_Active)
+			pAnimator->m_Value = std::clamp<float>(pAnimator->m_Value + (Time - pAnimator->m_Time).count() / (double)std::chrono::nanoseconds(100ms).count(), 0, 1);
+		else
+			pAnimator->m_Value = std::clamp<float>(pAnimator->m_Value - (Time - pAnimator->m_Time).count() / (double)std::chrono::nanoseconds(100ms).count(), 0, 1);
+
+		Rect.w += pAnimator->m_Value * pAnimator->m_WOffset;
+		Rect.h += pAnimator->m_Value * pAnimator->m_HOffset;
+		Rect.x += pAnimator->m_Value * pAnimator->m_XOffset;
+		Rect.y += pAnimator->m_Value * pAnimator->m_YOffset;
+
+		pAnimator->m_Time = Time;
+	}
+
+	// Freedom menu redesign: every tab is a floating pill. Inactive = glass,
+	// hover fades in (animator value), selected = solid white with dark label.
+	if(CUi::MenuRedesign())
+	{
+		const float AlphaMul = TextRender()->GetTextColor().a; // fade used by animated settings sub-tabs
+		const auto IsTint = [](const ColorRGBA *pColor) {
+			return pColor && (absolute(pColor->r - pColor->g) > 0.05f || absolute(pColor->g - pColor->b) > 0.05f);
+		};
+		CUIRect Pill = *pRect;
+		Pill.Margin(std::min(2.5f, pRect->h * 0.1f), &Pill);
+		// small near-square tabs (the icon buttons: settings, editor, demos, quit...) are squares with
+		// the same light glass as the input fields (like the skin name box); the tabs stay pills
+		bool IconButton = false;
+		if(!pCommunityIcon && (TextRender()->GetRenderFlags() & ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE) != 0 && Pill.w > Pill.h && Pill.w < Pill.h * 1.5f)
+		{
+			Pill.x += (Pill.w - Pill.h) / 2.0f;
+			Pill.w = Pill.h;
+			IconButton = true;
+		}
+		const float Radius = IconButton ? 3.0f : Pill.h / 2.0f; // the tabs: same full pill as every other button
+		const float HoverBlend = Checked ? 0.0f : Ui()->HoverAnimation(pButtonContainer, MouseInside);
+
+		if(Checked)
+		{
+			const ColorRGBA ActiveColor = IsTint(pActiveColor) ? pActiveColor->WithAlpha(0.6f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.92f);
+			Pill.Draw(ActiveColor.WithMultipliedAlpha(AlphaMul), IGraphics::CORNER_ALL, Radius);
+		}
+		else
+		{
+			// one blended color (no second layer on hover, so the edge never changes)
+			const ColorRGBA Base = IsTint(pDefaultColor) ? pDefaultColor->WithAlpha(0.32f) : ColorRGBA(1.0f, 1.0f, 1.0f, IconButton ? 0.07f : 0.06f);
+			const ColorRGBA Hover = IsTint(pHoverColor) ? pHoverColor->WithAlpha(0.45f) : ColorRGBA(1.0f, 1.0f, 1.0f, IconButton ? 0.11f : 0.16f);
+			const ColorRGBA Mixed(
+				Base.r + (Hover.r - Base.r) * HoverBlend,
+				Base.g + (Hover.g - Base.g) * HoverBlend,
+				Base.b + (Hover.b - Base.b) * HoverBlend,
+				Base.a + (Hover.a - Base.a) * HoverBlend);
+			Pill.Draw(Mixed.WithMultipliedAlpha(AlphaMul), IGraphics::CORNER_ALL, Radius);
+		}
+
+		if(pCommunityIcon)
+		{
+			CUIRect CommunityIcon;
+			Pill.Margin(2.0f, &CommunityIcon);
+			m_CommunityIcons.Render(pCommunityIcon, CommunityIcon, true);
+		}
+		else
+		{
+			const ColorRGBA OldColor = TextRender()->GetTextColor();
+			const ColorRGBA OldOutline = TextRender()->GetTextOutlineColor();
+			if(Checked)
+			{
+				TextRender()->TextColor(0.06f, 0.06f, 0.08f, AlphaMul);
+				// no dark outline on the white pill (it looks like a gray smudge)
+				TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
+			}
+			else
+				TextRender()->TextColor(1.0f, 1.0f, 1.0f, (0.72f + 0.28f * HoverBlend) * AlphaMul);
+			CUIRect Label;
+			Pill.HMargin(1.5f, &Label);
+			SLabelProperties Props;
+			Props.m_MaxWidth = Label.w - 4.0f;
+			// tall tabs (e.g. the Assets tab bar) get a bigger label
+			const float MaxFont = pRect->h >= 30.0f ? 17.0f : 14.0f;
+			float FontSize = std::min(Label.h * CUi::ms_FontmodHeight, MaxFont);
+			// shrink long labels (e.g. "Freedom Client") to fit on one line instead of wrapping
+			const float AvailW = Pill.w - std::max(Pill.h * 0.5f, 8.0f);
+			const float TextW = TextRender()->TextWidth(FontSize, pText);
+			if(TextW > AvailW && TextW > 0.0f && AvailW > 0.0f)
+				FontSize *= AvailW / TextW;
+			Props.m_MaxWidth = -1.0f;
+			Ui()->DoLabel(&Label, pText, FontSize, TEXTALIGN_MC, Props);
+			TextRender()->TextColor(OldColor);
+			TextRender()->TextOutlineColor(OldOutline);
+		}
+		return Ui()->DoButtonLogic(pButtonContainer, Checked, pRect, BUTTONFLAG_LEFT);
+	}
+
+	if(Checked)
+	{
+		ColorRGBA ColorMenuTab = ms_ColorTabbarActive;
+		if(pActiveColor)
+			ColorMenuTab = *pActiveColor;
+
+		Rect.Draw(ColorMenuTab, Corners, EdgeRounding);
+	}
+	else
+	{
+		if(MouseInside)
+		{
+			ColorRGBA HoverColorMenuTab = ms_ColorTabbarHover;
+			if(pHoverColor)
+				HoverColorMenuTab = *pHoverColor;
+
+			Rect.Draw(HoverColorMenuTab, Corners, EdgeRounding);
+		}
+		else
+		{
+			ColorRGBA ColorMenuTab = ms_ColorTabbarInactive;
+			if(pDefaultColor)
+				ColorMenuTab = *pDefaultColor;
+
+			Rect.Draw(ColorMenuTab, Corners, EdgeRounding);
+		}
+	}
+
+	if(pAnimator != nullptr)
+	{
+		if(pAnimator->m_RepositionLabel)
+		{
+			Rect.x += Rect.w - pRect->w + Rect.x - pRect->x;
+			Rect.y += Rect.h - pRect->h + Rect.y - pRect->y;
+		}
+
+		if(!pAnimator->m_ScaleLabel)
+		{
+			Rect.w = pRect->w;
+			Rect.h = pRect->h;
+		}
+	}
+
+	if(pCommunityIcon)
+	{
+		CUIRect CommunityIcon;
+		Rect.Margin(2.0f, &CommunityIcon);
+		m_CommunityIcons.Render(pCommunityIcon, CommunityIcon, true);
+	}
+	else
+	{
+		CUIRect Label;
+		Rect.HMargin(2.0f, &Label);
+		Ui()->DoLabel(&Label, pText, Label.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
+	}
+
+	return Ui()->DoButtonLogic(pButtonContainer, Checked, pRect, BUTTONFLAG_LEFT);
+}
+
+int CMenus::DoButton_GridHeader(const void *pId, const char *pText, int Checked, const CUIRect *pRect, int Align)
+{
+	if(CUi::MenuRedesign())
+	{
+		// Freedom menu redesign: soft pill highlight for the sorted column
+		CUIRect Pill;
+		pRect->HMargin(2.0f, &Pill);
+		if(Checked == 2)
+			Pill.Draw(ColorRGBA(1.0f, 0.95f, 0.6f, 0.25f), IGraphics::CORNER_ALL, Pill.h / 2.0f);
+		else if(Checked)
+			Pill.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.18f), IGraphics::CORNER_ALL, Pill.h / 2.0f);
+		else if(Ui()->HotItem() == pId)
+			Pill.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.07f), IGraphics::CORNER_ALL, Pill.h / 2.0f);
+	}
+	else if(Checked == 2)
+		pRect->Draw(ColorRGBA(1, 0.98f, 0.5f, 0.55f), IGraphics::CORNER_T, 5.0f);
+	else if(Checked)
+		pRect->Draw(ColorRGBA(1, 1, 1, 0.5f), IGraphics::CORNER_T, 5.0f);
+
+	CUIRect Temp;
+	pRect->VMargin(5.0f, &Temp);
+	Ui()->DoLabel(&Temp, pText, pRect->h * CUi::ms_FontmodHeight, Align);
+	return Ui()->DoButtonLogic(pId, Checked, pRect, BUTTONFLAG_LEFT);
+}
+
+int CMenus::DoButton_Favorite(const void *pButtonId, const void *pParentId, bool Checked, const CUIRect *pRect)
+{
+	if(Checked || (pParentId != nullptr && Ui()->HotItem() == pParentId) || Ui()->HotItem() == pButtonId)
+	{
+		TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+		TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
+		const float Alpha = Ui()->HotItem() == pButtonId ? 0.2f : 0.0f;
+		TextRender()->TextColor(Checked ? ColorRGBA(1.0f, 0.85f, 0.3f, 0.8f + Alpha) : ColorRGBA(0.5f, 0.5f, 0.5f, 0.8f + Alpha));
+		SLabelProperties Props;
+		Props.m_MaxWidth = pRect->w;
+		Ui()->DoLabel(pRect, FontIcon::STAR, 12.0f, TEXTALIGN_MC, Props);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		TextRender()->SetRenderFlags(0);
+		TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+	}
+	return Ui()->DoButtonLogic(pButtonId, 0, pRect, BUTTONFLAG_LEFT);
+}
+
+int CMenus::DoButton_CheckBox_Common(const void *pId, const char *pText, const char *pBoxText, const CUIRect *pRect, const unsigned Flags)
+{
+	CUIRect Box, Label;
+	pRect->VSplitLeft(pRect->h, &Box, &Label);
+	Label.VSplitLeft(5.0f, nullptr, &Label);
+
+	Box.Margin(2.0f, &Box);
+	const bool Checkable = *pBoxText == 'X';
+
+	// Freedom menu redesign: rounded box, checked = white fill with a dark check mark
+	if(CUi::MenuRedesign() && !BestClientUiTheme::IsNewCheckbox())
+	{
+		const float Radius = Box.h * 0.3f;
+		const bool Hot = Ui()->HotItem() == pId;
+		if(Checkable)
+		{
+			Box.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.88f + 0.12f * Ui()->HoverAnimation(pId, Hot)), IGraphics::CORNER_ALL, Radius);
+			TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT);
+			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+			TextRender()->TextColor(0.06f, 0.06f, 0.08f, 1.0f);
+			TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
+			Ui()->DoLabel(&Box, FontIcon::CHECK, Box.h * CUi::ms_FontmodHeight * 0.85f, TEXTALIGN_MC);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
+			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+		}
+		else
+		{
+			Box.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.1f + 0.1f * Ui()->HoverAnimation(pId, Hot)), IGraphics::CORNER_ALL, Radius);
+			if(*pBoxText)
+				Ui()->DoLabel(&Box, pBoxText, Box.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
+		}
+		TextRender()->SetRenderFlags(0);
+		Ui()->DoLabel(&Label, pText, Box.h * CUi::ms_FontmodHeight, TEXTALIGN_ML);
+		return Ui()->DoButtonLogic(pId, 0, pRect, Flags);
+	}
+
+	Box.Draw(ColorRGBA(1, 1, 1, 0.25f * Ui()->ButtonColorMul(pId)), IGraphics::CORNER_ALL, 3.0f);
+
+	if(Checkable)
+	{
+		// bestclient: Better UI draws a filled box instead of an X
+		if(BestClientUiTheme::IsNewCheckbox())
+		{
+			BestClientUiTheme::DrawCheckBoxChecked(&Box, Ui()->ButtonColorMul(pId));
+		}
+		else
+		{
+			TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT);
+			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+			Ui()->DoLabel(&Box, FontIcon::XMARK, Box.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
+			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+		}
+	}
+	else
+	{
+		Ui()->DoLabel(&Box, pBoxText, Box.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
+	}
+
+	TextRender()->SetRenderFlags(0);
+	Ui()->DoLabel(&Label, pText, Box.h * CUi::ms_FontmodHeight, TEXTALIGN_ML);
+
+	return Ui()->DoButtonLogic(pId, 0, pRect, Flags);
+}
+
+bool CMenus::DoLine_RadioMenu(CUIRect &View, const char *pLabel, std::vector<CButtonContainer> &vButtonContainers, const std::vector<const char *> &vLabels, const std::vector<int> &vValues, int &Value)
+{
+	dbg_assert(vButtonContainers.size() == vValues.size(), "vButtonContainers and vValues must have the same size");
+	dbg_assert(vButtonContainers.size() == vLabels.size(), "vButtonContainers and vLabels must have the same size");
+	const int N = vButtonContainers.size();
+	const float Spacing = 2.0f;
+	const float ButtonHeight = 20.0f;
+	CUIRect Label, Buttons;
+	View.HSplitTop(Spacing, nullptr, &View);
+	View.HSplitTop(ButtonHeight, &Buttons, &View);
+	Buttons.VSplitMid(&Label, &Buttons, 10.0f);
+	Buttons.HMargin(2.0f, &Buttons);
+	Ui()->DoLabel(&Label, pLabel, 13.0f, TEXTALIGN_ML);
+	// Freedom menu redesign: segmented control (dark track, selected option is a white pill)
+	const bool Redesign = CUi::MenuRedesign();
+	if(Redesign)
+	{
+		Buttons.HMargin(-1.0f, &Buttons);
+		Buttons.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.3f), IGraphics::CORNER_ALL, Buttons.h / 2.0f);
+		Buttons.Margin(2.0f, &Buttons);
+	}
+	const float W = Buttons.w / N;
+	bool Pressed = false;
+	for(int i = 0; i < N; ++i)
+	{
+		CUIRect Button;
+		Buttons.VSplitLeft(W, &Button, &Buttons);
+		int Corner = IGraphics::CORNER_NONE;
+		if(i == 0)
+			Corner = IGraphics::CORNER_L;
+		if(i == N - 1)
+			Corner = IGraphics::CORNER_R;
+		if(Redesign)
+		{
+			Corner = IGraphics::CORNER_ALL;
+			Button.VMargin(1.0f, &Button);
+		}
+		if(DoButton_Menu(&vButtonContainers[i], vLabels[i], vValues[i] == Value, &Button, BUTTONFLAG_LEFT, nullptr, Corner))
+		{
+			Pressed = true;
+			Value = vValues[i];
+		}
+	}
+	return Pressed;
+}
+
+ColorHSLA CMenus::DoLine_ColorPicker(CButtonContainer *pResetId, const float LineSize, const float LabelSize, const float BottomMargin, CUIRect *pMainRect, const char *pText, unsigned int *pColorValue, const ColorRGBA DefaultColor, bool CheckBoxSpacing, int *pCheckBoxValue, bool Alpha)
+{
+	CUIRect Section, ColorPickerButton, ResetButton, Label;
+
+	pMainRect->HSplitTop(LineSize, &Section, pMainRect);
+	pMainRect->HSplitTop(BottomMargin, nullptr, pMainRect);
+
+	Section.VSplitRight(60.0f, &Section, &ResetButton);
+	Section.VSplitRight(8.0f, &Section, nullptr);
+	Section.VSplitRight(Section.h, &Section, &ColorPickerButton);
+	Section.VSplitRight(8.0f, &Label, nullptr);
+
+	if(pCheckBoxValue != nullptr)
+	{
+		Label.Margin(2.0f, &Label);
+		if(DoButton_CheckBox(pCheckBoxValue, pText, *pCheckBoxValue, &Label))
+			*pCheckBoxValue ^= 1;
+	}
+	else if(CheckBoxSpacing)
+	{
+		Label.VSplitLeft(Label.h + 5.0f, nullptr, &Label);
+	}
+	if(pCheckBoxValue == nullptr)
+	{
+		Ui()->DoLabel(&Label, pText, LabelSize, TEXTALIGN_ML);
+	}
+
+	const ColorHSLA PickedColor = DoButton_ColorPicker(&ColorPickerButton, pColorValue, Alpha, DefaultColor, true);
+
+	ResetButton.HMargin(2.0f, &ResetButton);
+	if(DoButton_Menu(pResetId, Localize("Reset"), 0, &ResetButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.1f, ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f)))
+	{
+		*pColorValue = color_cast<ColorHSLA>(DefaultColor).Pack(Alpha);
+	}
+
+	return PickedColor;
+}
+
+ColorHSLA CMenus::DoButton_ColorPicker(const CUIRect *pRect, unsigned int *pHslaColor, bool Alpha, ColorRGBA DefaultColor, bool HasDefault)
+{
+	ColorHSLA HslaColor = ColorHSLA(*pHslaColor, Alpha);
+
+	ColorRGBA Outline = ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f);
+	Outline.a *= Ui()->ButtonColorMul(pHslaColor);
+
+	CUIRect Rect;
+	pRect->Margin(3.0f, &Rect);
+
+	pRect->Draw(Outline, IGraphics::CORNER_ALL, 4.0f);
+	Rect.Draw(color_cast<ColorRGBA>(HslaColor), IGraphics::CORNER_ALL, 4.0f);
+
+	if(Ui()->DoButtonLogic(pHslaColor, 0, pRect, BUTTONFLAG_LEFT))
+	{
+		m_ColorPickerPopupContext.m_pHslaColor = pHslaColor;
+		m_ColorPickerPopupContext.m_HslaColor = HslaColor;
+		m_ColorPickerPopupContext.m_HsvaColor = color_cast<ColorHSVA>(HslaColor);
+		m_ColorPickerPopupContext.m_RgbaColor = color_cast<ColorRGBA>(m_ColorPickerPopupContext.m_HsvaColor);
+		m_ColorPickerPopupContext.m_Alpha = Alpha;
+		// bestclient: reset button inside the Better UI color picker
+		m_ColorPickerPopupContext.m_DefaultColor = DefaultColor;
+		m_ColorPickerPopupContext.m_HasDefault = HasDefault;
+		Ui()->ShowPopupColorPicker(Ui()->MouseX(), Ui()->MouseY(), &m_ColorPickerPopupContext);
+	}
+	else if(Ui()->IsPopupOpen(&m_ColorPickerPopupContext) && m_ColorPickerPopupContext.m_pHslaColor == pHslaColor)
+	{
+		HslaColor = color_cast<ColorHSLA>(m_ColorPickerPopupContext.m_HsvaColor);
+	}
+
+	return HslaColor;
+}
+
+int CMenus::DoButton_CheckBoxAutoVMarginAndSet(const void *pId, const char *pText, int *pValue, CUIRect *pRect, float VMargin)
+{
+	CUIRect CheckBoxRect;
+	pRect->HSplitTop(VMargin, &CheckBoxRect, pRect);
+
+	int Logic = DoButton_CheckBox_Common(pId, pText, *pValue ? "X" : "", &CheckBoxRect, BUTTONFLAG_LEFT);
+
+	if(Logic)
+		*pValue ^= 1;
+
+	return Logic;
+}
+
+int CMenus::DoButton_CheckBox(const void *pId, const char *pText, int Checked, const CUIRect *pRect)
+{
+	return DoButton_CheckBox_Common(pId, pText, Checked ? "X" : "", pRect, BUTTONFLAG_LEFT);
+}
+
+int CMenus::DoButton_CheckBox_Number(const void *pId, const char *pText, int Checked, const CUIRect *pRect)
+{
+	char aBuf[16];
+	str_format(aBuf, sizeof(aBuf), "%d", Checked);
+	return DoButton_CheckBox_Common(pId, pText, aBuf, pRect, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT);
+}
+
+void CMenus::RenderMenubar(CUIRect Box, IClient::EClientState ClientState)
+{
+	CUIRect Button;
+
+	int NewPage = -1;
+	int ActivePage = -1;
+	if(ClientState == IClient::STATE_OFFLINE)
+	{
+		ActivePage = m_MenuPage;
+	}
+	else if(ClientState == IClient::STATE_ONLINE)
+	{
+		ActivePage = m_GamePage;
+	}
+	else
+	{
+		dbg_assert_failed("Client state %d is invalid for RenderMenubar", ClientState);
+	}
+
+	// Freedom menu redesign: the whole tab row sits on one glass navbar
+	if(CUi::MenuRedesign())
+	{
+		Box.Draw(ColorRGBA(0.02f, 0.02f, 0.03f, 0.55f), IGraphics::CORNER_ALL, Box.h / 2.0f);
+		Box.VMargin(6.0f, &Box);
+	}
+
+	// First render buttons aligned from right side so remaining
+	// width is known when rendering buttons from left side.
+	TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+	TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
+
+	Box.VSplitRight(33.0f, &Box, &Button);
+	static CButtonContainer s_QuitButton;
+	ColorRGBA QuitColor(1, 0, 0, 0.5f);
+	if(DoButton_MenuTab(&s_QuitButton, FontIcon::POWER_OFF, 0, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_QUIT], nullptr, nullptr, &QuitColor, 10.0f))
+	{
+		if(GameClient()->Editor()->HasUnsavedData() || (GameClient()->CurrentRaceTime() / 60 >= g_Config.m_ClConfirmQuitTime && g_Config.m_ClConfirmQuitTime >= 0) || m_MenusIngameTouchControls.UnsavedChanges() || GameClient()->m_TouchControls.HasEditingChanges())
+		{
+			m_Popup = POPUP_QUIT;
+		}
+		else
+		{
+			Client()->Quit();
+		}
+	}
+	GameClient()->m_Tooltips.DoToolTip(&s_QuitButton, &Button, Localize("Quit"));
+
+	Box.VSplitRight(10.0f, &Box, nullptr);
+	Box.VSplitRight(33.0f, &Box, &Button);
+	static CButtonContainer s_SettingsButton;
+	if(DoButton_MenuTab(&s_SettingsButton, FontIcon::GEAR, ActivePage == PAGE_SETTINGS, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_SETTINGS]))
+	{
+		NewPage = PAGE_SETTINGS;
+	}
+	GameClient()->m_Tooltips.DoToolTip(&s_SettingsButton, &Button, Localize("Settings"));
+
+	Box.VSplitRight(10.0f, &Box, nullptr);
+	Box.VSplitRight(33.0f, &Box, &Button);
+	static CButtonContainer s_EditorButton;
+	if(DoButton_MenuTab(&s_EditorButton, FontIcon::PEN_TO_SQUARE, 0, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_EDITOR]))
+	{
+		g_Config.m_ClEditor = 1;
+	}
+	GameClient()->m_Tooltips.DoToolTip(&s_EditorButton, &Button, Localize("Editor"));
+
+	if(ClientState == IClient::STATE_OFFLINE)
+	{
+		Box.VSplitRight(10.0f, &Box, nullptr);
+		Box.VSplitRight(33.0f, &Box, &Button);
+		static CButtonContainer s_DemoButton;
+		if(DoButton_MenuTab(&s_DemoButton, FontIcon::CLAPPERBOARD, ActivePage == PAGE_DEMOS, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_DEMOBUTTON]))
+		{
+			NewPage = PAGE_DEMOS;
+		}
+		GameClient()->m_Tooltips.DoToolTip(&s_DemoButton, &Button, Localize("Demos"));
+		Box.VSplitRight(10.0f, &Box, nullptr);
+
+		Box.VSplitLeft(33.0f, &Button, &Box);
+
+		bool GotNewsOrUpdate = false;
+
+#if defined(CONF_AUTOUPDATE)
+		int State = Updater()->GetCurrentState();
+		bool NeedUpdate = str_comp(Client()->LatestVersion(), "0");
+		if(State == IUpdater::CLEAN && NeedUpdate)
+		{
+			GotNewsOrUpdate = true;
+		}
+#endif
+
+		GotNewsOrUpdate |= (bool)g_Config.m_UiUnreadNews;
+
+		ColorRGBA HomeButtonColorAlert(0, 1, 0, 0.25f);
+		ColorRGBA HomeButtonColorAlertHover(0, 1, 0, 0.5f);
+		ColorRGBA *pHomeButtonColor = nullptr;
+		ColorRGBA *pHomeButtonColorHover = nullptr;
+
+		const char *pHomeScreenButtonLabel = FontIcon::HOUSE;
+		if(GotNewsOrUpdate)
+		{
+			pHomeScreenButtonLabel = FontIcon::NEWSPAPER;
+			pHomeButtonColor = &HomeButtonColorAlert;
+			pHomeButtonColorHover = &HomeButtonColorAlertHover;
+		}
+
+		// Freedom menu redesign: no green tint, a small notification dot instead
+		if(CUi::MenuRedesign())
+		{
+			pHomeButtonColor = nullptr;
+			pHomeButtonColorHover = nullptr;
+		}
+		static CButtonContainer s_StartButton;
+		if(DoButton_MenuTab(&s_StartButton, pHomeScreenButtonLabel, false, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_HOME], pHomeButtonColor, pHomeButtonColor, pHomeButtonColorHover, 10.0f))
+		{
+			m_ShowStart = true;
+		}
+		if(CUi::MenuRedesign() && GotNewsOrUpdate)
+		{
+			const float Pulse = 0.75f + 0.25f * std::sin(Client()->GlobalTime() * 3.0f);
+			const CUIRect Dot = {Button.x + Button.w - 9.0f, Button.y + 4.0f, 5.0f, 5.0f};
+			Dot.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, Pulse), IGraphics::CORNER_ALL, 2.5f);
+		}
+		GameClient()->m_Tooltips.DoToolTip(&s_StartButton, &Button, Localize("Main menu"));
+
+		const float BrowserButtonWidth = 75.0f;
+		Box.VSplitLeft(10.0f, nullptr, &Box);
+		Box.VSplitLeft(BrowserButtonWidth, &Button, &Box);
+		static CButtonContainer s_InternetButton;
+		if(DoButton_MenuTab(&s_InternetButton, FontIcon::EARTH_AMERICAS, ActivePage == PAGE_INTERNET, &Button, IGraphics::CORNER_T, &m_aAnimatorsBigPage[BIG_TAB_INTERNET]))
+		{
+			NewPage = PAGE_INTERNET;
+		}
+		GameClient()->m_Tooltips.DoToolTip(&s_InternetButton, &Button, Localize("Internet"));
+
+		Box.VSplitLeft(BrowserButtonWidth, &Button, &Box);
+		static CButtonContainer s_LanButton;
+		if(DoButton_MenuTab(&s_LanButton, FontIcon::NETWORK_WIRED, ActivePage == PAGE_LAN, &Button, IGraphics::CORNER_T, &m_aAnimatorsBigPage[BIG_TAB_LAN]))
+		{
+			NewPage = PAGE_LAN;
+		}
+		GameClient()->m_Tooltips.DoToolTip(&s_LanButton, &Button, Localize("LAN"));
+
+		Box.VSplitLeft(BrowserButtonWidth, &Button, &Box);
+		static CButtonContainer s_FavoritesButton;
+		if(DoButton_MenuTab(&s_FavoritesButton, FontIcon::STAR, ActivePage == PAGE_FAVORITES, &Button, IGraphics::CORNER_T, &m_aAnimatorsBigPage[BIG_TAB_FAVORITES]))
+		{
+			NewPage = PAGE_FAVORITES;
+		}
+		GameClient()->m_Tooltips.DoToolTip(&s_FavoritesButton, &Button, Localize("Favorites"));
+
+		const int MaxPage = PAGE_FAVORITES + ServerBrowser()->FavoriteCommunities().size();
+		if(
+			!Ui()->IsPopupOpen() &&
+			CLineInput::GetActiveInput() == nullptr &&
+			(g_Config.m_UiPage >= PAGE_INTERNET && g_Config.m_UiPage <= MaxPage) &&
+			(m_MenuPage >= PAGE_INTERNET && m_MenuPage <= PAGE_FAVORITE_COMMUNITY_5))
+		{
+			if(Input()->KeyPress(KEY_RIGHT))
+			{
+				NewPage = g_Config.m_UiPage + 1;
+				if(NewPage > MaxPage)
+					NewPage = PAGE_INTERNET;
+			}
+			if(Input()->KeyPress(KEY_LEFT))
+			{
+				NewPage = g_Config.m_UiPage - 1;
+				if(NewPage < PAGE_INTERNET)
+					NewPage = MaxPage;
+			}
+		}
+
+		size_t FavoriteCommunityIndex = 0;
+		static CButtonContainer s_aFavoriteCommunityButtons[5];
+		static_assert(std::size(s_aFavoriteCommunityButtons) == (size_t)PAGE_FAVORITE_COMMUNITY_5 - PAGE_FAVORITE_COMMUNITY_1 + 1);
+		static_assert(std::size(s_aFavoriteCommunityButtons) == (size_t)BIT_TAB_FAVORITE_COMMUNITY_5 - BIT_TAB_FAVORITE_COMMUNITY_1 + 1);
+		static_assert(std::size(s_aFavoriteCommunityButtons) == (size_t)IServerBrowser::TYPE_FAVORITE_COMMUNITY_5 - IServerBrowser::TYPE_FAVORITE_COMMUNITY_1 + 1);
+		for(const CCommunity *pCommunity : ServerBrowser()->FavoriteCommunities())
+		{
+			if(Box.w < BrowserButtonWidth)
+				break;
+			Box.VSplitLeft(BrowserButtonWidth, &Button, &Box);
+			const int Page = PAGE_FAVORITE_COMMUNITY_1 + FavoriteCommunityIndex;
+			if(DoButton_MenuTab(&s_aFavoriteCommunityButtons[FavoriteCommunityIndex], FontIcon::ELLIPSIS, ActivePage == Page, &Button, IGraphics::CORNER_T, &m_aAnimatorsBigPage[BIT_TAB_FAVORITE_COMMUNITY_1 + FavoriteCommunityIndex], nullptr, nullptr, nullptr, 10.0f, m_CommunityIcons.Find(pCommunity->Id())))
+			{
+				NewPage = Page;
+			}
+			GameClient()->m_Tooltips.DoToolTip(&s_aFavoriteCommunityButtons[FavoriteCommunityIndex], &Button, pCommunity->Name());
+
+			++FavoriteCommunityIndex;
+			if(FavoriteCommunityIndex >= std::size(s_aFavoriteCommunityButtons))
+				break;
+		}
+
+		TextRender()->SetRenderFlags(0);
+		TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+	}
+	else
+	{
+		TextRender()->SetRenderFlags(0);
+		TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+
+		// online menus
+		Box.VSplitLeft(90.0f, &Button, &Box);
+		static CButtonContainer s_GameButton;
+		if(DoButton_MenuTab(&s_GameButton, Localize("Game"), ActivePage == PAGE_GAME, &Button, IGraphics::CORNER_TL))
+			NewPage = PAGE_GAME;
+
+		Box.VSplitLeft(90.0f, &Button, &Box);
+		static CButtonContainer s_PlayersButton;
+		if(DoButton_MenuTab(&s_PlayersButton, Localize("Players"), ActivePage == PAGE_PLAYERS, &Button, IGraphics::CORNER_NONE))
+			NewPage = PAGE_PLAYERS;
+
+		Box.VSplitLeft(130.0f, &Button, &Box);
+		static CButtonContainer s_ServerInfoButton;
+		if(DoButton_MenuTab(&s_ServerInfoButton, Localize("Server info"), ActivePage == PAGE_SERVER_INFO, &Button, IGraphics::CORNER_NONE))
+			NewPage = PAGE_SERVER_INFO;
+
+		Box.VSplitLeft(90.0f, &Button, &Box);
+		static CButtonContainer s_NetworkButton;
+		if(DoButton_MenuTab(&s_NetworkButton, Localize("Browser"), ActivePage == PAGE_NETWORK, &Button, IGraphics::CORNER_NONE))
+			NewPage = PAGE_NETWORK;
+
+		if(GameClient()->m_GameInfo.m_Race)
+		{
+			Box.VSplitLeft(90.0f, &Button, &Box);
+			static CButtonContainer s_GhostButton;
+			if(DoButton_MenuTab(&s_GhostButton, Localize("Ghost"), ActivePage == PAGE_GHOST, &Button, IGraphics::CORNER_NONE))
+				NewPage = PAGE_GHOST;
+		}
+
+		Box.VSplitLeft(100.0f, &Button, &Box);
+		Box.VSplitLeft(4.0f, nullptr, &Box);
+		static CButtonContainer s_CallVoteButton;
+		if(DoButton_MenuTab(&s_CallVoteButton, Localize("Call vote"), ActivePage == PAGE_CALLVOTE, &Button, IGraphics::CORNER_TR))
+		{
+			NewPage = PAGE_CALLVOTE;
+			m_ControlPageOpening = true;
+		}
+
+		if(Box.w >= 10.0f + 33.0f + 10.0f)
+		{
+			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+			TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
+
+			Box.VSplitRight(10.0f, &Box, nullptr);
+			Box.VSplitRight(33.0f, &Box, &Button);
+			static CButtonContainer s_DemoButton;
+			if(DoButton_MenuTab(&s_DemoButton, FontIcon::CLAPPERBOARD, ActivePage == PAGE_DEMOS, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_DEMOBUTTON]))
+			{
+				NewPage = PAGE_DEMOS;
+			}
+			GameClient()->m_Tooltips.DoToolTip(&s_DemoButton, &Button, Localize("Demos"));
+			Box.VSplitRight(10.0f, &Box, nullptr);
+
+			TextRender()->SetRenderFlags(0);
+			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+		}
+	}
+
+	if(NewPage != -1)
+	{
+		if(ClientState == IClient::STATE_OFFLINE)
+			SetMenuPage(NewPage);
+		else
+			m_GamePage = NewPage;
+	}
+}
+
+void CMenus::RenderLoadingDirect(const char *pCaption, const char *pContent, std::optional<float> Progress)
+{
+	// TODO: not supported right now due to separate render thread
+
+	// make sure that we don't render for each little thing we load
+	// because that will slow down loading if we have vsync
+	// make sure we otherwise update the progressbar if we have one for a smoother animation
+	const std::chrono::nanoseconds Now = time_get_nanoseconds();
+
+	/* Limit FPS to something reasonable. Ideally the values would just be stored and the rendering would be on a **consistent** timer with 60Hz
+	 * Waiting for calls of this function makes the rendering stutter, which you can notice with the background
+	 */
+	int RefreshRate = g_Config.m_GfxVsync || !Progress.has_value() ? 60 : (in_range(g_Config.m_GfxRefreshRate, 1, 300) ? g_Config.m_GfxRefreshRate : 300);
+	if(RefreshRate > 0 && Now - m_LoadingState.m_LastRender < std::chrono::nanoseconds(1s) / RefreshRate)
+		return;
+
+	// need up date this here to get correct
+	ms_GuiColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_UiColor, true));
+
+	Ui()->MapScreen();
+
+	if(GameClient()->m_MenuBackground.IsLoading())
+	{
+		// Avoid rendering while loading the menu background as this would otherwise
+		// cause the regular menu background to be rendered for a few frames while
+		// the menu background is not loaded yet.
+		return;
+	}
+	if(g_Config.m_FcMenuRedesign)
+		RenderRedesignBackground();
+	else if(!GameClient()->m_MenuBackground.Render())
+	{
+		RenderBackground();
+	}
+
+	m_LoadingState.m_LastRender = Now;
+
+	CUIRect Box;
+	Ui()->Screen()->Margin(160.0f, &Box);
+
+	Graphics()->TextureClear();
+	DrawPopupBox(Box, ColorRGBA(0.0f, 0.0f, 0.0f, 0.5f));
+	Box.Margin(20.0f, &Box);
+
+	CUIRect Label;
+	Box.HSplitTop(24.0f, &Label, &Box);
+	Ui()->DoLabel(&Label, pCaption, 24.0f, TEXTALIGN_MC);
+
+	Box.HSplitTop(20.0f, nullptr, &Box);
+	Box.HSplitTop(24.0f, &Label, &Box);
+	Ui()->DoLabel(&Label, pContent, 20.0f, TEXTALIGN_MC);
+
+	if(Progress.has_value())
+	{
+		CUIRect ProgressBar;
+		Box.HSplitBottom(30.0f, &Box, nullptr);
+		Box.HSplitBottom(25.0f, &Box, &ProgressBar);
+		ProgressBar.VMargin(20.0f, &ProgressBar);
+		Ui()->RenderProgressBar(ProgressBar, std::clamp(Progress.value(), 0.0f, 1.0f));
+	}
+
+	Graphics()->SetColor(1.0, 1.0, 1.0, 1.0);
+
+	Client()->UpdateAndSwap();
+}
+
+void CMenus::RenderLoading(const char *pCaption, const char *pContent, int IncreaseCounter)
+{
+	// does not support multithreading
+
+	const int CurLoadRenderCount = m_LoadingState.m_Current;
+	m_LoadingState.m_Current += IncreaseCounter;
+	dbg_assert(m_LoadingState.m_Current <= m_LoadingState.m_Total, "Invalid progress for RenderLoading");
+	RenderLoadingDirect(pCaption, pContent, m_LoadingState.m_Total > 0 ? std::make_optional(CurLoadRenderCount / (float)m_LoadingState.m_Total) : std::nullopt);
+}
+
+void CMenus::FinishLoading()
+{
+	m_LoadingState.m_Current = 0;
+	m_LoadingState.m_Total = 0;
+}
+
+void CMenus::RenderNews(CUIRect MainView)
+{
+	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_NEWS);
+
+	g_Config.m_UiUnreadNews = false;
+
+	DrawMenuPanel(MainView);
+
+	MainView.HSplitTop(10.0f, nullptr, &MainView);
+	MainView.VSplitLeft(15.0f, nullptr, &MainView);
+
+	CUIRect Label;
+
+	const char *pStr = Client()->News();
+	char aLine[256];
+	while((pStr = str_next_token(pStr, "\n", aLine, sizeof(aLine))))
+	{
+		const int Len = str_length(aLine);
+		if(Len > 0 && aLine[0] == '|' && aLine[Len - 1] == '|')
+		{
+			MainView.HSplitTop(30.0f, &Label, &MainView);
+			aLine[Len - 1] = '\0';
+			Ui()->DoLabel(&Label, aLine + 1, 20.0f, TEXTALIGN_ML);
+		}
+		else
+		{
+			MainView.HSplitTop(20.0f, &Label, &MainView);
+			Ui()->DoLabel(&Label, aLine, 15.f, TEXTALIGN_ML);
+		}
+	}
+}
+
+void CMenus::OnInterfacesInit(CGameClient *pClient)
+{
+	CComponentInterfaces::OnInterfacesInit(pClient);
+	m_MenusIngameTouchControls.OnInterfacesInit(pClient);
+	m_MenusSettingsControls.OnInterfacesInit(pClient);
+	m_MenusStart.OnInterfacesInit(pClient);
+	m_CommunityIcons.OnInterfacesInit(pClient);
+}
+
+void CMenus::OnConsoleInit()
+{
+	// Freedom: favorites and display names of local assets (freedom_assets.cfg)
+	ConfigManager()->RegisterCallback(AssetMetaSaveCallback, this, ConfigDomain::FREEDOMASSETS);
+	Console()->Register("fc_asset_favorite", "s[folder] s[name]", CFGFLAG_CLIENT, ConAssetFavorite, this, "Mark a local asset as favorite (listed first in Settings > Assets)");
+	Console()->Register("fc_asset_name", "s[folder] s[name] s[display name]", CFGFLAG_CLIENT, ConAssetName, this, "Show a local asset under another name in Settings > Assets (the file is not renamed)");
+}
+
+void CMenus::OnInit()
+{
+	if(g_Config.m_ClShowWelcome)
+	{
+		m_Popup = POPUP_LANGUAGE;
+		m_CreateDefaultFavoriteCommunities = true;
+	}
+
+	if(g_Config.m_UiPage >= PAGE_FAVORITE_COMMUNITY_1 && g_Config.m_UiPage <= PAGE_FAVORITE_COMMUNITY_5 &&
+		(size_t)(g_Config.m_UiPage - PAGE_FAVORITE_COMMUNITY_1) >= ServerBrowser()->FavoriteCommunities().size())
+	{
+		// Reset page to internet when there is no favorite community for this page.
+		g_Config.m_UiPage = PAGE_INTERNET;
+	}
+
+	if(g_Config.m_ClSkipStartMenu)
+	{
+		m_ShowStart = false;
+	}
+	m_MenuPage = g_Config.m_UiPage;
+
+	m_RefreshButton.Init(Ui(), -1);
+	m_ConnectButton.Init(Ui(), -1);
+
+	Console()->Chain("add_favorite", ConchainFavoritesUpdate, this);
+	Console()->Chain("remove_favorite", ConchainFavoritesUpdate, this);
+	Console()->Chain("add_friend", ConchainFriendlistUpdate, this);
+	Console()->Chain("remove_friend", ConchainFriendlistUpdate, this);
+
+	Console()->Chain("add_excluded_community", ConchainCommunitiesUpdate, this);
+	Console()->Chain("remove_excluded_community", ConchainCommunitiesUpdate, this);
+	Console()->Chain("add_excluded_country", ConchainCommunitiesUpdate, this);
+	Console()->Chain("remove_excluded_country", ConchainCommunitiesUpdate, this);
+	Console()->Chain("add_excluded_type", ConchainCommunitiesUpdate, this);
+	Console()->Chain("remove_excluded_type", ConchainCommunitiesUpdate, this);
+
+	Console()->Chain("ui_page", ConchainUiPageUpdate, this);
+
+	Console()->Chain("snd_enable", ConchainUpdateMusicState, this);
+	Console()->Chain("snd_enable_music", ConchainUpdateMusicState, this);
+	Console()->Chain("cl_background_entities", ConchainBackgroundEntities, this);
+
+	Console()->Chain("cl_assets_entities", ConchainAssetsEntities, this);
+	Console()->Chain("cl_asset_game", ConchainAssetGame, this);
+	Console()->Chain("cl_asset_emoticons", ConchainAssetEmoticons, this);
+	Console()->Chain("cl_asset_particles", ConchainAssetParticles, this);
+	Console()->Chain("cl_asset_hud", ConchainAssetHud, this);
+	Console()->Chain("cl_asset_extras", ConchainAssetExtras, this);
+
+	Console()->Chain("demo_play", ConchainDemoPlay, this);
+	Console()->Chain("demo_speed", ConchainDemoSpeed, this);
+
+	m_TextureBlob = Graphics()->LoadTexture("blob.png", IStorage::TYPE_ALL);
+	CreateSoftGlowTexture();
+	CreateDustTextures();
+
+	// setup load amount
+	m_LoadingState.m_Current = 0;
+	m_LoadingState.m_Total = g_pData->m_NumImages + GameClient()->ComponentCount();
+	if(!g_Config.m_ClThreadsoundloading)
+		m_LoadingState.m_Total += g_pData->m_NumSounds;
+
+	m_IsInit = true;
+
+	// load menu images
+	m_vMenuImages.clear();
+	Storage()->ListDirectory(IStorage::TYPE_ALL, "menuimages", MenuImageScan, this);
+
+	m_CommunityIcons.Load();
+
+	// Quad for the direction arrows above the player
+	m_DirectionQuadContainerIndex = Graphics()->CreateQuadContainer(false);
+	Graphics()->QuadContainerAddSprite(m_DirectionQuadContainerIndex, 0.f, 0.f, 22.f);
+	Graphics()->QuadContainerUpload(m_DirectionQuadContainerIndex);
+}
+
+void CMenus::ConchainBackgroundEntities(IConsole::IResult *pResult, void *pUserData, IConsole::FCommandCallback pfnCallback, void *pCallbackUserData)
+{
+	pfnCallback(pResult, pCallbackUserData);
+	if(pResult->NumArguments())
+	{
+		CMenus *pSelf = (CMenus *)pUserData;
+		if(str_comp(g_Config.m_ClBackgroundEntities, pSelf->GameClient()->m_Background.MapName()) != 0)
+			pSelf->GameClient()->m_Background.LoadBackground();
+	}
+}
+
+void CMenus::ConchainUpdateMusicState(IConsole::IResult *pResult, void *pUserData, IConsole::FCommandCallback pfnCallback, void *pCallbackUserData)
+{
+	pfnCallback(pResult, pCallbackUserData);
+	auto *pSelf = (CMenus *)pUserData;
+	if(pResult->NumArguments())
+		pSelf->UpdateMusicState();
+}
+
+void CMenus::UpdateMusicState()
+{
+	const bool ShouldPlay = Client()->State() == IClient::STATE_OFFLINE && g_Config.m_SndEnable && g_Config.m_SndMusic;
+	if(ShouldPlay && !GameClient()->m_Sounds.IsPlaying(SOUND_MENU))
+		GameClient()->m_Sounds.Enqueue(CSounds::CHN_MUSIC, SOUND_MENU);
+	else if(!ShouldPlay && GameClient()->m_Sounds.IsPlaying(SOUND_MENU))
+		GameClient()->m_Sounds.Stop(SOUND_MENU);
+	if(!ShouldPlay)
+		GameClient()->m_MapSounds.StopAll();
+}
+
+void CMenus::PopupMessage(const char *pTitle, const char *pMessage, const char *pButtonLabel, int NextPopup, FPopupButtonCallback pfnButtonCallback)
+{
+	// reset active item
+	Ui()->SetActiveItem(nullptr);
+
+	str_copy(m_aPopupTitle, pTitle);
+	str_copy(m_aPopupMessage, pMessage);
+	str_copy(m_aPopupButtons[BUTTON_CONFIRM].m_aLabel, pButtonLabel);
+	m_aPopupButtons[BUTTON_CONFIRM].m_NextPopup = NextPopup;
+	m_aPopupButtons[BUTTON_CONFIRM].m_pfnCallback = pfnButtonCallback;
+	m_Popup = POPUP_MESSAGE;
+}
+
+void CMenus::PopupConfirm(const char *pTitle, const char *pMessage, const char *pConfirmButtonLabel, const char *pCancelButtonLabel,
+	FPopupButtonCallback pfnConfirmButtonCallback, int ConfirmNextPopup, FPopupButtonCallback pfnCancelButtonCallback, int CancelNextPopup)
+{
+	// reset active item
+	Ui()->SetActiveItem(nullptr);
+
+	str_copy(m_aPopupTitle, pTitle);
+	str_copy(m_aPopupMessage, pMessage);
+	str_copy(m_aPopupButtons[BUTTON_CONFIRM].m_aLabel, pConfirmButtonLabel);
+	m_aPopupButtons[BUTTON_CONFIRM].m_NextPopup = ConfirmNextPopup;
+	m_aPopupButtons[BUTTON_CONFIRM].m_pfnCallback = pfnConfirmButtonCallback;
+	str_copy(m_aPopupButtons[BUTTON_CANCEL].m_aLabel, pCancelButtonLabel);
+	m_aPopupButtons[BUTTON_CANCEL].m_NextPopup = CancelNextPopup;
+	m_aPopupButtons[BUTTON_CANCEL].m_pfnCallback = pfnCancelButtonCallback;
+	m_Popup = POPUP_CONFIRM;
+}
+
+void CMenus::PopupWarning(const char *pTopic, const char *pBody, const char *pButton, std::chrono::nanoseconds Duration)
+{
+	// no multiline support for console
+	std::string BodyStr = pBody;
+	std::replace(BodyStr.begin(), BodyStr.end(), '\n', ' ');
+	log_warn("client", "%s: %s", pTopic, BodyStr.c_str());
+
+	Ui()->SetActiveItem(nullptr);
+
+	str_copy(m_aMessageTopic, pTopic);
+	str_copy(m_aMessageBody, pBody);
+	str_copy(m_aMessageButton, pButton);
+	m_Popup = POPUP_WARNING;
+	SetActive(true);
+
+	m_PopupWarningDuration = Duration;
+	m_PopupWarningLastTime = time_get_nanoseconds();
+}
+
+bool CMenus::CanDisplayWarning() const
+{
+	return m_Popup == POPUP_NONE;
+}
+
+void CMenus::Render()
+{
+	Ui()->MapScreen();
+	Ui()->SetMouseSlow(false);
+
+	static int s_Frame = 0;
+	if(s_Frame == 0)
+	{
+		RefreshBrowserTab(true);
+		s_Frame++;
+	}
+	else if(s_Frame == 1)
+	{
+		UpdateMusicState();
+		s_Frame++;
+	}
+	else
+	{
+		m_CommunityIcons.Update();
+	}
+
+	// Initially add DDNet as favorite community and select its tab.
+	// This must be delayed until the DDNet info is available.
+	if(m_CreateDefaultFavoriteCommunities &&
+		ServerBrowser()->DDNetInfoAvailable())
+	{
+		m_CreateDefaultFavoriteCommunities = false;
+		if(ServerBrowser()->Community(IServerBrowser::COMMUNITY_DDNET) != nullptr)
+		{
+			ServerBrowser()->FavoriteCommunitiesFilter().Clear();
+			ServerBrowser()->FavoriteCommunitiesFilter().Add(IServerBrowser::COMMUNITY_DDNET);
+			SetMenuPage(PAGE_FAVORITE_COMMUNITY_1);
+			ServerBrowser()->Refresh(IServerBrowser::TYPE_FAVORITE_COMMUNITY_1);
+		}
+	}
+	if(m_JoinTutorial.m_Queued && m_Popup == POPUP_NONE)
+	{
+		const char *pAddr = ServerBrowser()->GetTutorialServer();
+		if(pAddr)
+		{
+			Client()->Connect(pAddr);
+		}
+		else
+		{
+			m_Popup = POPUP_JOIN_TUTORIAL;
+		}
+		m_JoinTutorial.m_Queued = false;
+	}
+
+	// Determine the client state once before rendering because it can change
+	// while rendering which causes frames with broken user interface.
+	const IClient::EClientState ClientState = Client()->State();
+
+	if(ClientState == IClient::STATE_ONLINE || ClientState == IClient::STATE_DEMOPLAYBACK)
+	{
+		ms_ColorTabbarInactive = ms_ColorTabbarInactiveIngame;
+		ms_ColorTabbarActive = ms_ColorTabbarActiveIngame;
+		ms_ColorTabbarHover = ms_ColorTabbarHoverIngame;
+	}
+	else
+	{
+		if(g_Config.m_FcMenuRedesign)
+			RenderRedesignBackground();
+		else if(!GameClient()->m_MenuBackground.Render())
+		{
+			RenderBackground();
+		}
+		ms_ColorTabbarInactive = ms_ColorTabbarInactiveOutgame;
+		ms_ColorTabbarActive = ms_ColorTabbarActiveOutgame;
+		ms_ColorTabbarHover = ms_ColorTabbarHoverOutgame;
+	}
+
+	// Freedom menu redesign: black & white glass palette for tabs and page panels
+	if(g_Config.m_FcMenuRedesign)
+	{
+		ms_ColorTabbarInactive = ColorRGBA(0.0f, 0.0f, 0.0f, 0.32f);
+		ms_ColorTabbarActive = ColorRGBA(0.04f, 0.04f, 0.05f, 0.62f);
+		ms_ColorTabbarHover = ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f);
+	}
+
+	CUIRect Screen = *Ui()->Screen();
+	if(Client()->State() != IClient::STATE_DEMOPLAYBACK || m_Popup != POPUP_NONE)
+	{
+		Screen.Margin(10.0f, &Screen);
+	}
+
+	switch(ClientState)
+	{
+	case IClient::STATE_QUITTING:
+	case IClient::STATE_RESTARTING:
+		// Render nothing except menu background. This should not happen for more than one frame.
+		return;
+
+	case IClient::STATE_CONNECTING:
+		RenderPopupConnecting(Screen);
+		break;
+
+	case IClient::STATE_LOADING:
+		RenderPopupLoading(Screen);
+		break;
+
+	case IClient::STATE_OFFLINE:
+		if(m_Popup != POPUP_NONE)
+		{
+			RenderPopupFullscreen(Screen);
+		}
+		else if(m_ShowStart)
+		{
+			m_MenusStart.RenderStartMenu(Screen);
+		}
+		else
+		{
+			CUIRect TabBar, MainView;
+			SplitMenuScreen(Screen, &TabBar, &MainView);
+
+			if(m_MenuPage == PAGE_NEWS)
+			{
+				RenderNews(MainView);
+			}
+			else if(m_MenuPage >= PAGE_INTERNET && m_MenuPage <= PAGE_FAVORITE_COMMUNITY_5)
+			{
+				RenderServerbrowser(MainView);
+			}
+			else if(m_MenuPage == PAGE_DEMOS)
+			{
+				RenderDemoBrowser(MainView);
+			}
+			else if(m_MenuPage == PAGE_SETTINGS)
+			{
+				RenderSettings(MainView);
+			}
+			else
+			{
+				dbg_assert_failed("Invalid m_MenuPage: %d", m_MenuPage);
+			}
+
+			RenderPageTransition(MainView, m_MenuPage * 100 + (m_MenuPage == PAGE_SETTINGS ? g_Config.m_UiSettingsPage : 0));
+			RenderMenubar(TabBar, ClientState);
+		}
+		break;
+
+	case IClient::STATE_ONLINE:
+		if(m_Popup != POPUP_NONE)
+		{
+			RenderPopupFullscreen(Screen);
+		}
+		else
+		{
+			CUIRect TabBar, MainView;
+			SplitMenuScreen(Screen, &TabBar, &MainView);
+
+			if(m_GamePage == PAGE_GAME)
+			{
+				RenderGame(MainView);
+				RenderIngameHint();
+			}
+			else if(m_GamePage == PAGE_PLAYERS)
+			{
+				RenderPlayers(MainView);
+			}
+			else if(m_GamePage == PAGE_SERVER_INFO)
+			{
+				RenderServerInfo(MainView);
+			}
+			else if(m_GamePage == PAGE_NETWORK)
+			{
+				RenderInGameNetwork(MainView);
+			}
+			else if(m_GamePage == PAGE_GHOST)
+			{
+				RenderGhost(MainView);
+			}
+			else if(m_GamePage == PAGE_CALLVOTE)
+			{
+				RenderServerControl(MainView);
+			}
+			else if(m_GamePage == PAGE_DEMOS)
+			{
+				RenderDemoBrowser(MainView);
+			}
+			else if(m_GamePage == PAGE_SETTINGS)
+			{
+				RenderSettings(MainView);
+			}
+			else
+			{
+				dbg_assert_failed("Invalid m_GamePage: %d", m_GamePage);
+			}
+
+			RenderPageTransition(MainView, 10000 + m_GamePage * 100 + (m_GamePage == PAGE_SETTINGS ? g_Config.m_UiSettingsPage : 0));
+			RenderMenubar(TabBar, ClientState);
+		}
+		break;
+
+	case IClient::STATE_DEMOPLAYBACK:
+		if(m_Popup != POPUP_NONE)
+		{
+			RenderPopupFullscreen(Screen);
+		}
+		else
+		{
+			RenderDemoPlayer(Screen);
+		}
+		break;
+	}
+
+	Ui()->RenderPopupMenus();
+
+	// Prevent UI elements from being hovered while a key reader is active
+	if(GameClient()->m_KeyBinder.IsActive())
+	{
+		Ui()->SetHotItem(nullptr);
+	}
+
+	// Handle this escape hotkey after popup menus
+	if(!m_ShowStart && ClientState == IClient::STATE_OFFLINE && Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+	{
+		m_ShowStart = true;
+	}
+}
+
+void CMenus::RenderPopupFullscreen(CUIRect Screen)
+{
+	char aBuf[1536];
+	const char *pTitle = "";
+	const char *pExtraText = "";
+	const char *pButtonText = "";
+	bool TopAlign = false;
+
+	ColorRGBA BgColor = ColorRGBA(0.0f, 0.0f, 0.0f, 0.5f);
+	if(m_Popup == POPUP_MESSAGE || m_Popup == POPUP_CONFIRM)
+	{
+		pTitle = m_aPopupTitle;
+		pExtraText = m_aPopupMessage;
+		TopAlign = true;
+	}
+	else if(m_Popup == POPUP_DISCONNECTED)
+	{
+		pTitle = Localize("Disconnected");
+		pExtraText = Client()->ErrorString();
+		pButtonText = Localize("Ok");
+		if(Client()->ReconnectTime() > 0)
+		{
+			str_format(aBuf, sizeof(aBuf), Localize("Reconnect in %d sec"), (int)((Client()->ReconnectTime() - time_get()) / time_freq()) + 1);
+			pTitle = Client()->ErrorString();
+			pExtraText = aBuf;
+			pButtonText = Localize("Cancel");
+		}
+	}
+	else if(m_Popup == POPUP_RENAME_DEMO)
+	{
+		dbg_assert(m_DemolistSelectedIndex >= 0, "m_DemolistSelectedIndex invalid for POPUP_RENAME_DEMO");
+		pTitle = m_vpFilteredDemos[m_DemolistSelectedIndex]->m_IsDir ? Localize("Rename folder") : Localize("Rename demo");
+	}
+#if defined(CONF_VIDEORECORDER)
+	else if(m_Popup == POPUP_RENDER_DEMO)
+	{
+		pTitle = Localize("Render demo");
+	}
+	else if(m_Popup == POPUP_RENDER_DONE)
+	{
+		pTitle = Localize("Render complete");
+	}
+#endif
+	else if(m_Popup == POPUP_PASSWORD)
+	{
+		pTitle = Localize("Password incorrect");
+		pButtonText = Localize("Try again");
+	}
+	else if(m_Popup == POPUP_RESTART)
+	{
+		pTitle = Localize("Restart");
+		pExtraText = Localize("Are you sure that you want to restart?");
+	}
+	else if(m_Popup == POPUP_QUIT)
+	{
+		pTitle = Localize("Quit");
+		pExtraText = Localize("Are you sure that you want to quit?");
+	}
+	else if(m_Popup == POPUP_FIRST_LAUNCH)
+	{
+		pTitle = Localize("Welcome to DDNet");
+		str_format(aBuf, sizeof(aBuf), "%s\n\n%s\n\n%s\n\n%s",
+			Localize("DDraceNetwork is a cooperative online game where the goal is for you and your group of tees to reach the finish line of the map. As a newcomer you should start on Novice servers, which host the easiest maps. Consider the ping to choose a server close to you."),
+			Localize("Use k key to kill (restart), q to pause and watch other players. See settings for other key binds."),
+			Localize("It's recommended that you check the settings to adjust them to your liking before joining a server."),
+			Localize("Please enter your nickname below."));
+		pExtraText = aBuf;
+		pButtonText = Localize("Ok");
+		TopAlign = true;
+	}
+	else if(m_Popup == POPUP_JOIN_TUTORIAL)
+	{
+		pTitle = Localize("Joining Tutorial server");
+	}
+	else if(m_Popup == POPUP_POINTS)
+	{
+		pTitle = Localize("Existing Player");
+		if(Client()->InfoState() == IClient::EInfoState::SUCCESS && Client()->Points() > 50)
+		{
+			str_format(aBuf, sizeof(aBuf), Localize("Your nickname '%s' is already used (%d points). Do you still want to use it?"), Client()->PlayerName(), Client()->Points());
+			pExtraText = aBuf;
+			TopAlign = true;
+		}
+		else
+		{
+			pExtraText = Localize("Checking for existing player with your name");
+		}
+	}
+	else if(m_Popup == POPUP_WARNING)
+	{
+		BgColor = ColorRGBA(0.5f, 0.0f, 0.0f, 0.7f);
+		pTitle = m_aMessageTopic;
+		pExtraText = m_aMessageBody;
+		pButtonText = m_aMessageButton;
+		TopAlign = true;
+	}
+	else if(m_Popup == POPUP_SAVE_SKIN)
+	{
+		pTitle = Localize("Save skin");
+		pExtraText = Localize("Are you sure you want to save your skin? If a skin with this name already exists, it will be replaced.");
+	}
+
+	CUIRect Box, Part;
+	Box = Screen;
+	if(m_Popup != POPUP_FIRST_LAUNCH)
+	{
+		Box.Margin(150.0f, &Box);
+	}
+
+	// Background
+	DrawPopupBox(Box, BgColor);
+
+	// Title
+	{
+		CUIRect Title;
+		Box.HSplitTop(20.0f, nullptr, &Box);
+		Box.HSplitTop(24.0f, &Title, &Box);
+		Box.HSplitTop(20.0f, nullptr, &Box);
+		Title.VMargin(20.0f, &Title);
+
+		const float TitleFontSize = 24.0f;
+		if(TextRender()->TextWidth(TitleFontSize, pTitle) > Title.w)
+			Ui()->DoLabel(&Title, pTitle, TitleFontSize, TEXTALIGN_ML, {.m_MaxWidth = Title.w});
+		else
+			Ui()->DoLabel(&Title, pTitle, TitleFontSize, TEXTALIGN_MC);
+	}
+
+	// Extra text (optional)
+	if(m_Popup != POPUP_JOIN_TUTORIAL)
+	{
+		CUIRect ExtraText;
+		Box.HSplitTop(24.0f, &ExtraText, &Box);
+		ExtraText.VMargin(20.0f, &ExtraText);
+		if(pExtraText[0] != '\0')
+		{
+			const float ExtraTextFontSize = m_Popup == POPUP_FIRST_LAUNCH ? 16.0f : 20.0f;
+
+			if(TopAlign)
+				Ui()->DoLabel(&ExtraText, pExtraText, ExtraTextFontSize, TEXTALIGN_TL, {.m_MaxWidth = ExtraText.w});
+			else if(TextRender()->TextWidth(ExtraTextFontSize, pExtraText) > ExtraText.w)
+				Ui()->DoLabel(&ExtraText, pExtraText, ExtraTextFontSize, TEXTALIGN_ML, {.m_MaxWidth = ExtraText.w});
+			else
+				Ui()->DoLabel(&ExtraText, pExtraText, ExtraTextFontSize, TEXTALIGN_MC);
+		}
+	}
+
+	if(m_Popup == POPUP_MESSAGE || m_Popup == POPUP_CONFIRM)
+	{
+		CUIRect ButtonBar;
+		Box.HSplitBottom(20.0f, &Box, nullptr);
+		Box.HSplitBottom(24.0f, &Box, &ButtonBar);
+		ButtonBar.VMargin(100.0f, &ButtonBar);
+
+		if(m_Popup == POPUP_MESSAGE)
+		{
+			static CButtonContainer s_ButtonConfirm;
+			if(DoButton_Menu(&s_ButtonConfirm, m_aPopupButtons[BUTTON_CONFIRM].m_aLabel, 0, &ButtonBar) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+			{
+				m_Popup = m_aPopupButtons[BUTTON_CONFIRM].m_NextPopup;
+				(this->*m_aPopupButtons[BUTTON_CONFIRM].m_pfnCallback)();
+			}
+		}
+		else if(m_Popup == POPUP_CONFIRM)
+		{
+			CUIRect CancelButton, ConfirmButton;
+			ButtonBar.VSplitMid(&CancelButton, &ConfirmButton, 40.0f);
+
+			static CButtonContainer s_ButtonCancel;
+			if(DoButton_Menu(&s_ButtonCancel, m_aPopupButtons[BUTTON_CANCEL].m_aLabel, 0, &CancelButton) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+			{
+				m_Popup = m_aPopupButtons[BUTTON_CANCEL].m_NextPopup;
+				(this->*m_aPopupButtons[BUTTON_CANCEL].m_pfnCallback)();
+			}
+
+			static CButtonContainer s_ButtonConfirm;
+			if(DoButton_Menu(&s_ButtonConfirm, m_aPopupButtons[BUTTON_CONFIRM].m_aLabel, 0, &ConfirmButton) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+			{
+				m_Popup = m_aPopupButtons[BUTTON_CONFIRM].m_NextPopup;
+				(this->*m_aPopupButtons[BUTTON_CONFIRM].m_pfnCallback)();
+			}
+		}
+	}
+	else if(m_Popup == POPUP_QUIT || m_Popup == POPUP_RESTART)
+	{
+		CUIRect Yes, No;
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+
+		// additional info
+		Box.VMargin(20.f, &Box);
+		if(GameClient()->Editor()->HasUnsavedData())
+		{
+			str_format(aBuf, sizeof(aBuf), "%s\n\n%s", Localize("There's an unsaved map in the editor, you might want to save it."), Localize("Continue anyway?"));
+			Ui()->DoLabel(&Box, aBuf, 20.0f, TEXTALIGN_ML, {.m_MaxWidth = Part.w - 20.0f});
+		}
+		else if(GameClient()->m_TouchControls.HasEditingChanges() || m_MenusIngameTouchControls.UnsavedChanges())
+		{
+			str_format(aBuf, sizeof(aBuf), "%s\n\n%s", Localize("There's an unsaved change in the touch controls editor, you might want to save it."), Localize("Continue anyway?"));
+			Ui()->DoLabel(&Box, aBuf, 20.0f, TEXTALIGN_ML, {.m_MaxWidth = Part.w - 20.0f});
+		}
+
+		// buttons
+		Part.VMargin(80.0f, &Part);
+		Part.VSplitMid(&No, &Yes);
+		Yes.VMargin(20.0f, &Yes);
+		No.VMargin(20.0f, &No);
+
+		static CButtonContainer s_ButtonAbort;
+		if(DoButton_Menu(&s_ButtonAbort, Localize("No"), 0, &No) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+			m_Popup = POPUP_NONE;
+
+		static CButtonContainer s_ButtonTryAgain;
+		if(DoButton_Menu(&s_ButtonTryAgain, Localize("Yes"), 0, &Yes) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			if(m_Popup == POPUP_RESTART)
+			{
+				m_Popup = POPUP_NONE;
+				Client()->Restart();
+			}
+			else
+			{
+				m_Popup = POPUP_NONE;
+				Client()->Quit();
+			}
+		}
+	}
+	else if(m_Popup == POPUP_PASSWORD)
+	{
+		Box.HSplitBottom(20.0f, &Box, nullptr);
+		Box.HSplitBottom(24.0f, &Box, &Part);
+		Part.VMargin(100.0f, &Part);
+
+		CUIRect TryAgain, Abort;
+		Part.VSplitMid(&Abort, &TryAgain, 40.0f);
+
+		static CButtonContainer s_ButtonAbort;
+		if(DoButton_Menu(&s_ButtonAbort, Localize("Cancel"), 0, &Abort) ||
+			Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+		{
+			m_Popup = POPUP_NONE;
+		}
+
+		char aAddr[NETADDR_MAXSTRSIZE];
+		net_addr_str(&Client()->ServerAddress(), aAddr, sizeof(aAddr), true);
+
+		static CButtonContainer s_ButtonTryAgain;
+		if(DoButton_Menu(&s_ButtonTryAgain, Localize("Try again"), 0, &TryAgain) ||
+			Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			Client()->Connect(aAddr, g_Config.m_Password);
+		}
+
+		Box.VMargin(60.0f, &Box);
+		Box.HSplitBottom(32.0f, &Box, nullptr);
+		Box.HSplitBottom(24.0f, &Box, &Part);
+
+		CUIRect Label, TextBox;
+		Part.VSplitLeft(100.0f, &Label, &TextBox);
+		TextBox.VSplitLeft(20.0f, nullptr, &TextBox);
+		Ui()->DoLabel(&Label, Localize("Password"), 18.0f, TEXTALIGN_ML);
+		Ui()->DoClearableEditBox(&m_PasswordInput, &TextBox, 12.0f);
+
+		Box.HSplitBottom(32.0f, &Box, nullptr);
+		Box.HSplitBottom(24.0f, &Box, &Part);
+
+		CUIRect Address;
+		Part.VSplitLeft(100.0f, &Label, &Address);
+		Address.VSplitLeft(20.0f, nullptr, &Address);
+		Ui()->DoLabel(&Label, Localize("Address"), 18.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Address, aAddr, 18.0f, TEXTALIGN_ML);
+
+		const CServerBrowser::CServerEntry *pEntry = ServerBrowser()->Find(Client()->ServerAddress());
+		if(pEntry != nullptr && pEntry->m_GotInfo)
+		{
+			const CCommunity *pCommunity = ServerBrowser()->Community(pEntry->m_Info.m_aCommunityId);
+			const CCommunityIcon *pIcon = pCommunity == nullptr ? nullptr : m_CommunityIcons.Find(pCommunity->Id());
+
+			Box.HSplitBottom(32.0f, &Box, nullptr);
+			Box.HSplitBottom(24.0f, &Box, &Part);
+
+			CUIRect Name;
+			Part.VSplitLeft(100.0f, &Label, &Name);
+			Name.VSplitLeft(20.0f, nullptr, &Name);
+			if(pIcon != nullptr)
+			{
+				CUIRect Icon;
+				static char s_CommunityTooltipButtonId;
+				Name.VSplitLeft(2.5f * Name.h, &Icon, &Name);
+				m_CommunityIcons.Render(pIcon, Icon, true);
+				Ui()->DoButtonLogic(&s_CommunityTooltipButtonId, 0, &Icon, BUTTONFLAG_NONE);
+				GameClient()->m_Tooltips.DoToolTip(&s_CommunityTooltipButtonId, &Icon, pCommunity->Name());
+			}
+
+			Ui()->DoLabel(&Label, Localize("Name"), 18.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Name, pEntry->m_Info.m_aName, 18.0f, TEXTALIGN_ML);
+		}
+	}
+	else if(m_Popup == POPUP_LANGUAGE)
+	{
+		CUIRect Button;
+		Screen.Margin(150.0f, &Box);
+		Box.HSplitTop(20.0f, nullptr, &Box);
+		Box.HSplitBottom(20.0f, &Box, nullptr);
+		Box.HSplitBottom(24.0f, &Box, &Button);
+		Box.HSplitBottom(20.0f, &Box, nullptr);
+		Box.VMargin(20.0f, &Box);
+		const bool Activated = RenderLanguageSelection(Box);
+		Button.VMargin(120.0f, &Button);
+
+		static CButtonContainer s_Button;
+		if(DoButton_Menu(&s_Button, Localize("Ok"), 0, &Button) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER) || Activated)
+			m_Popup = POPUP_FIRST_LAUNCH;
+	}
+	else if(m_Popup == POPUP_RENAME_DEMO)
+	{
+		CUIRect Label, TextBox, Ok, Abort;
+
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+		Part.VMargin(80.0f, &Part);
+
+		Part.VSplitMid(&Abort, &Ok);
+
+		Ok.VMargin(20.0f, &Ok);
+		Abort.VMargin(20.0f, &Abort);
+
+		static CButtonContainer s_ButtonAbort;
+		if(DoButton_Menu(&s_ButtonAbort, Localize("Cancel"), 0, &Abort) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+			m_Popup = POPUP_NONE;
+
+		static CButtonContainer s_ButtonOk;
+		if(DoButton_Menu(&s_ButtonOk, Localize("Ok"), 0, &Ok) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			m_Popup = POPUP_NONE;
+			// rename demo
+			char aBufOld[IO_MAX_PATH_LENGTH];
+			str_format(aBufOld, sizeof(aBufOld), "%s/%s", m_aCurrentDemoFolder, m_vpFilteredDemos[m_DemolistSelectedIndex]->m_aFilename);
+			char aBufNew[IO_MAX_PATH_LENGTH];
+			str_format(aBufNew, sizeof(aBufNew), "%s/%s", m_aCurrentDemoFolder, m_DemoRenameInput.GetString());
+			if(!m_vpFilteredDemos[m_DemolistSelectedIndex]->m_IsDir && !str_endswith(aBufNew, ".demo"))
+				str_append(aBufNew, ".demo");
+
+			if(str_comp(aBufOld, aBufNew) == 0)
+			{
+				// Nothing to rename, also same capitalization
+			}
+			else if(!str_valid_filename(m_DemoRenameInput.GetString()))
+			{
+				PopupMessage(Localize("Error"), Localize("This name cannot be used for files and folders"), Localize("Ok"), POPUP_RENAME_DEMO);
+			}
+			else if(str_utf8_comp_nocase(aBufOld, aBufNew) != 0 && // Allow renaming if it only changes capitalization to support case-insensitive filesystems
+				Storage()->FileExists(aBufNew, m_vpFilteredDemos[m_DemolistSelectedIndex]->m_StorageType))
+			{
+				PopupMessage(Localize("Error"), Localize("A demo with this name already exists"), Localize("Ok"), POPUP_RENAME_DEMO);
+			}
+			else if(Storage()->FolderExists(aBufNew, m_vpFilteredDemos[m_DemolistSelectedIndex]->m_StorageType))
+			{
+				PopupMessage(Localize("Error"), Localize("A folder with this name already exists"), Localize("Ok"), POPUP_RENAME_DEMO);
+			}
+			else if(Storage()->RenameFile(aBufOld, aBufNew, m_vpFilteredDemos[m_DemolistSelectedIndex]->m_StorageType))
+			{
+				str_copy(m_aCurrentDemoSelectionName, m_DemoRenameInput.GetString());
+				if(!m_vpFilteredDemos[m_DemolistSelectedIndex]->m_IsDir)
+					fs_split_file_extension(m_DemoRenameInput.GetString(), m_aCurrentDemoSelectionName, sizeof(m_aCurrentDemoSelectionName));
+				DemolistPopulate();
+				DemolistOnUpdate(false);
+			}
+			else
+			{
+				PopupMessage(Localize("Error"), m_vpFilteredDemos[m_DemolistSelectedIndex]->m_IsDir ? Localize("Unable to rename the folder") : Localize("Unable to rename the demo"), Localize("Ok"), POPUP_RENAME_DEMO);
+			}
+		}
+
+		Box.HSplitBottom(60.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+
+		Part.VSplitLeft(60.0f, nullptr, &Label);
+		Label.VSplitLeft(120.0f, nullptr, &TextBox);
+		TextBox.VSplitLeft(20.0f, nullptr, &TextBox);
+		TextBox.VSplitRight(60.0f, &TextBox, nullptr);
+		Ui()->DoLabel(&Label, Localize("New name:"), 18.0f, TEXTALIGN_ML);
+		Ui()->DoEditBox(&m_DemoRenameInput, &TextBox, 12.0f);
+	}
+#if defined(CONF_VIDEORECORDER)
+	else if(m_Popup == POPUP_RENDER_DEMO)
+	{
+		CUIRect Row, Ok, Abort;
+		Box.VMargin(60.0f, &Box);
+		Box.HMargin(20.0f, &Box);
+		Box.HSplitBottom(24.0f, &Box, &Row);
+		Box.HSplitBottom(40.0f, &Box, nullptr);
+		Row.VMargin(40.0f, &Row);
+		Row.VSplitMid(&Abort, &Ok, 40.0f);
+
+		static CButtonContainer s_ButtonAbort;
+		if(DoButton_Menu(&s_ButtonAbort, Localize("Cancel"), 0, &Abort) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+		{
+			m_DemoRenderInput.Clear();
+			m_Popup = POPUP_NONE;
+		}
+
+		static CButtonContainer s_ButtonOk;
+		if(DoButton_Menu(&s_ButtonOk, Localize("Ok"), 0, &Ok) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			m_Popup = POPUP_NONE;
+			// render video
+			char aVideoPath[IO_MAX_PATH_LENGTH];
+			str_format(aVideoPath, sizeof(aVideoPath), "videos/%s", m_DemoRenderInput.GetString());
+			if(!str_endswith(aVideoPath, ".mp4"))
+				str_append(aVideoPath, ".mp4");
+
+			if(!str_valid_filename(m_DemoRenderInput.GetString()))
+			{
+				PopupMessage(Localize("Error"), Localize("This name cannot be used for files and folders"), Localize("Ok"), POPUP_RENDER_DEMO);
+			}
+			else if(Storage()->FolderExists(aVideoPath, IStorage::TYPE_SAVE))
+			{
+				PopupMessage(Localize("Error"), Localize("A folder with this name already exists"), Localize("Ok"), POPUP_RENDER_DEMO);
+			}
+			else if(Storage()->FileExists(aVideoPath, IStorage::TYPE_SAVE))
+			{
+				char aMessage[128 + IO_MAX_PATH_LENGTH];
+				str_format(aMessage, sizeof(aMessage), Localize("File '%s' already exists, do you want to overwrite it?"), m_DemoRenderInput.GetString());
+				PopupConfirm(Localize("Replace video"), aMessage, Localize("Yes"), Localize("No"), &CMenus::PopupConfirmDemoReplaceVideo, POPUP_NONE, &CMenus::DefaultButtonCallback, POPUP_RENDER_DEMO);
+			}
+			else
+			{
+				PopupConfirmDemoReplaceVideo();
+			}
+		}
+
+		CUIRect ShowChatCheckbox, UseSoundsCheckbox;
+		Box.HSplitBottom(20.0f, &Box, &Row);
+		Box.HSplitBottom(10.0f, &Box, nullptr);
+		Row.VSplitMid(&ShowChatCheckbox, &UseSoundsCheckbox, 20.0f);
+
+		if(DoButton_CheckBox(&g_Config.m_ClVideoShowChat, Localize("Show chat"), g_Config.m_ClVideoShowChat, &ShowChatCheckbox))
+			g_Config.m_ClVideoShowChat ^= 1;
+
+		if(DoButton_CheckBox(&g_Config.m_ClVideoSndEnable, Localize("Use sounds"), g_Config.m_ClVideoSndEnable, &UseSoundsCheckbox))
+			g_Config.m_ClVideoSndEnable ^= 1;
+
+		CUIRect ShowHudButton;
+		Box.HSplitBottom(20.0f, &Box, &Row);
+		Row.VSplitMid(&Row, &ShowHudButton, 20.0f);
+
+		if(DoButton_CheckBox(&g_Config.m_ClVideoShowhud, Localize("Show ingame HUD"), g_Config.m_ClVideoShowhud, &ShowHudButton))
+			g_Config.m_ClVideoShowhud ^= 1;
+
+		// slowdown
+		CUIRect SlowDownButton;
+		Row.VSplitLeft(20.0f, &SlowDownButton, &Row);
+		Row.VSplitLeft(5.0f, nullptr, &Row);
+		static CButtonContainer s_SlowDownButton;
+		if(Ui()->DoButton_FontIcon(&s_SlowDownButton, FontIcon::BACKWARD, 0, &SlowDownButton, BUTTONFLAG_LEFT))
+			m_Speed = std::clamp(m_Speed - 1, 0, (int)(std::size(DEMO_SPEEDS) - 1));
+
+		// paused
+		CUIRect PausedButton;
+		Row.VSplitLeft(20.0f, &PausedButton, &Row);
+		Row.VSplitLeft(5.0f, nullptr, &Row);
+		static CButtonContainer s_PausedButton;
+		if(Ui()->DoButton_FontIcon(&s_PausedButton, FontIcon::PAUSE, 0, &PausedButton, BUTTONFLAG_LEFT))
+			m_StartPaused ^= 1;
+
+		// fastforward
+		CUIRect FastForwardButton;
+		Row.VSplitLeft(20.0f, &FastForwardButton, &Row);
+		Row.VSplitLeft(8.0f, nullptr, &Row);
+		static CButtonContainer s_FastForwardButton;
+		if(Ui()->DoButton_FontIcon(&s_FastForwardButton, FontIcon::FORWARD, 0, &FastForwardButton, BUTTONFLAG_LEFT))
+			m_Speed = std::clamp(m_Speed + 1, 0, (int)(std::size(DEMO_SPEEDS) - 1));
+
+		// speed meter
+		char aBuffer[128];
+		const char *pPaused = m_StartPaused ? Localize("(paused)") : "";
+		str_format(aBuffer, sizeof(aBuffer), "%s: ×%g %s", Localize("Speed"), DEMO_SPEEDS[m_Speed], pPaused);
+		Ui()->DoLabel(&Row, aBuffer, 12.8f, TEXTALIGN_ML);
+		Box.HSplitBottom(16.0f, &Box, nullptr);
+		Box.HSplitBottom(24.0f, &Box, &Row);
+
+		CUIRect Label, TextBox;
+		Row.VSplitLeft(110.0f, &Label, &TextBox);
+		TextBox.VSplitLeft(10.0f, nullptr, &TextBox);
+		Ui()->DoLabel(&Label, Localize("Video name:"), 12.8f, TEXTALIGN_ML);
+		Ui()->DoEditBox(&m_DemoRenderInput, &TextBox, 12.8f);
+
+		// Warn about disconnect if online
+		if(Client()->State() == IClient::STATE_ONLINE)
+		{
+			Box.HSplitBottom(10.0f, &Box, nullptr);
+			Box.HSplitBottom(20.0f, &Box, &Row);
+			SLabelProperties LabelProperties;
+			LabelProperties.SetColor(ColorRGBA(1.0f, 0.0f, 0.0f));
+			Ui()->DoLabel(&Row, Localize("You will be disconnected from the server."), 12.8f, TEXTALIGN_MC, LabelProperties);
+		}
+	}
+	else if(m_Popup == POPUP_RENDER_DONE)
+	{
+		CUIRect Ok, OpenFolder;
+
+		char aFilePath[IO_MAX_PATH_LENGTH];
+		char aSaveFolder[IO_MAX_PATH_LENGTH];
+		Storage()->GetCompletePath(IStorage::TYPE_SAVE, "videos", aSaveFolder, sizeof(aSaveFolder));
+		str_format(aFilePath, sizeof(aFilePath), "%s/%s.mp4", aSaveFolder, m_DemoRenderInput.GetString());
+
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+		Part.VMargin(80.0f, &Part);
+
+		Part.VSplitMid(&OpenFolder, &Ok);
+
+		Ok.VMargin(20.0f, &Ok);
+		OpenFolder.VMargin(20.0f, &OpenFolder);
+
+		static CButtonContainer s_ButtonOpenFolder;
+		if(DoButton_Menu(&s_ButtonOpenFolder, Localize("Videos directory"), 0, &OpenFolder))
+		{
+			Client()->ViewFile(aSaveFolder);
+		}
+
+		static CButtonContainer s_ButtonOk;
+		if(DoButton_Menu(&s_ButtonOk, Localize("Ok"), 0, &Ok) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			m_Popup = POPUP_NONE;
+			m_DemoRenderInput.Clear();
+		}
+
+		Box.HSplitBottom(160.f, &Box, &Part);
+		Part.VMargin(20.0f, &Part);
+
+		str_format(aBuf, sizeof(aBuf), Localize("Video was saved to '%s'"), aFilePath);
+
+		SLabelProperties MessageProps;
+		MessageProps.m_MaxWidth = (int)Part.w;
+		Ui()->DoLabel(&Part, aBuf, 18.0f, TEXTALIGN_TL, MessageProps);
+	}
+#endif
+	else if(m_Popup == POPUP_FIRST_LAUNCH)
+	{
+		CUIRect Label, TextBox, Skip, Join;
+
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+		Part.VMargin(80.0f, &Part);
+		Part.VSplitMid(&Skip, &Join);
+		Skip.VMargin(20.0f, &Skip);
+		Join.VMargin(20.0f, &Join);
+
+		static CButtonContainer s_JoinTutorialButton;
+		if(DoButton_Menu(&s_JoinTutorialButton, Localize("Join Tutorial Server"), 0, &Join) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			Client()->RequestDDNetInfo();
+			m_Popup = g_Config.m_BrIndicateFinished ? POPUP_POINTS : POPUP_NONE;
+			JoinTutorial();
+		}
+
+		static CButtonContainer s_SkipTutorialButton;
+		if(DoButton_Menu(&s_SkipTutorialButton, Localize("Skip Tutorial"), 0, &Skip) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+		{
+			Client()->RequestDDNetInfo();
+			m_JoinTutorial.m_Queued = false;
+			m_Popup = g_Config.m_BrIndicateFinished ? POPUP_POINTS : POPUP_NONE;
+		}
+
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+
+		Part.VSplitLeft(30.0f, nullptr, &Part);
+		str_format(aBuf, sizeof(aBuf), "%s\n(%s)",
+			Localize("Show DDNet map finishes in server browser"),
+			Localize("transmits your player name to info.ddnet.org"));
+
+		if(DoButton_CheckBox(&g_Config.m_BrIndicateFinished, aBuf, g_Config.m_BrIndicateFinished, &Part))
+			g_Config.m_BrIndicateFinished ^= 1;
+
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+
+		Part.VSplitLeft(60.0f, nullptr, &Label);
+		Label.VSplitLeft(100.0f, nullptr, &TextBox);
+		TextBox.VSplitLeft(20.0f, nullptr, &TextBox);
+		TextBox.VSplitRight(60.0f, &TextBox, nullptr);
+		Ui()->DoLabel(&Label, Localize("Nickname"), 16.0f, TEXTALIGN_ML);
+		static CLineInput s_PlayerNameInput(g_Config.m_PlayerName, sizeof(g_Config.m_PlayerName));
+		s_PlayerNameInput.SetEmptyText(Client()->PlayerName());
+		Ui()->DoEditBox(&s_PlayerNameInput, &TextBox, 12.0f);
+	}
+	else if(m_Popup == POPUP_JOIN_TUTORIAL)
+	{
+		CUIRect ButtonBar, StatusLabel, ProgressLabel, ProgressIndicator;
+		Box.HSplitBottom(20.0f, &Box, nullptr);
+		Box.HSplitBottom(24.0f, &Box, &ButtonBar);
+		ButtonBar.VMargin(120.0f, &ButtonBar);
+		Box.HSplitBottom(20.0f, &StatusLabel, nullptr);
+		StatusLabel.VMargin(20.0f, &StatusLabel);
+		StatusLabel.HSplitMid(&StatusLabel, &ProgressLabel);
+		ProgressLabel.VSplitLeft(50.0f, &ProgressIndicator, &ProgressLabel);
+
+		if(m_JoinTutorial.m_Status == CJoinTutorial::EStatus::REFRESHING)
+		{
+			if(ServerBrowser()->IsGettingServerlist() ||
+				Client()->InfoState() == IClient::EInfoState::LOADING)
+			{
+				// Still refreshing
+			}
+			else if(ServerBrowser()->IsServerlistError() ||
+				Client()->InfoState() == IClient::EInfoState::ERROR)
+			{
+				m_JoinTutorial.m_Status = CJoinTutorial::EStatus::SERVER_LIST_ERROR;
+			}
+			else
+			{
+				const char *pAddr = ServerBrowser()->GetTutorialServer();
+				if(pAddr)
+				{
+					Client()->Connect(pAddr);
+				}
+				else
+				{
+					m_JoinTutorial.m_Status = CJoinTutorial::EStatus::NO_TUTORIAL_AVAILABLE;
+				}
+			}
+		}
+
+		const char *pStatusLabel = nullptr;
+		switch(m_JoinTutorial.m_Status)
+		{
+		case CJoinTutorial::EStatus::REFRESHING:
+			pStatusLabel = Localize("Getting server list from master server");
+			break;
+		case CJoinTutorial::EStatus::SERVER_LIST_ERROR:
+			pStatusLabel = Localize("Could not get server list from master server");
+			break;
+		case CJoinTutorial::EStatus::NO_TUTORIAL_AVAILABLE:
+			pStatusLabel = Localize("There are no Tutorial servers available");
+			break;
+		}
+		if(pStatusLabel != nullptr)
+		{
+			Ui()->DoLabel(&StatusLabel, pStatusLabel, 20.0f, TEXTALIGN_ML);
+		}
+
+		const char *pProgressLabel = nullptr;
+		bool ProgressDeterminate = true;
+		const float LastStateChangeSeconds = std::chrono::duration_cast<std::chrono::duration<float>>(time_get_nanoseconds() - m_JoinTutorial.m_StateChange).count();
+		constexpr float RefreshDelay = 5.0f;
+
+		if(m_JoinTutorial.m_Status == CJoinTutorial::EStatus::REFRESHING)
+		{
+			pProgressLabel = Localize("Please wait…");
+			ProgressDeterminate = false;
+		}
+		else if(!m_JoinTutorial.m_TryRefresh)
+		{
+			if(!m_JoinTutorial.m_TriedRefresh)
+			{
+				m_JoinTutorial.m_TryRefresh = true;
+				m_JoinTutorial.m_StateChange = time_get_nanoseconds();
+			}
+			else if(m_JoinTutorial.m_LocalServerState == CJoinTutorial::ELocalServerState::NOT_TRIED)
+			{
+				m_JoinTutorial.m_LocalServerState = CJoinTutorial::ELocalServerState::TRY;
+				m_JoinTutorial.m_StateChange = time_get_nanoseconds();
+			}
+		}
+
+		if(m_JoinTutorial.m_TryRefresh)
+		{
+			if(LastStateChangeSeconds >= RefreshDelay)
+			{
+				// Activate internet tab before joining tutorial to make sure the server info
+				// for the tutorial servers is available.
+				GameClient()->m_Menus.SetMenuPage(CMenus::PAGE_INTERNET);
+				GameClient()->m_Menus.RefreshBrowserTab(true);
+				m_JoinTutorial.m_Status = CJoinTutorial::EStatus::REFRESHING;
+				m_JoinTutorial.m_TryRefresh = false;
+				m_JoinTutorial.m_TriedRefresh = true;
+				m_JoinTutorial.m_StateChange = time_get_nanoseconds();
+			}
+			else
+			{
+				pProgressLabel = Localize("Retrying…");
+			}
+		}
+
+		const auto &&ShowFinalErrorMessage = [&]() {
+			PopupMessage(Localize("Error joining Tutorial server"), Localize("Could not find a Tutorial server. Check your internet connection."), Localize("Ok"));
+		};
+		const auto &&RunServer = [&]() {
+			char aMotd[256];
+			str_copy(aMotd, "sv_motd \"");
+			char *pDst = aMotd + str_length(aMotd);
+			str_escape(&pDst, Localize("You're playing on a local server because no online Tutorial server could be found.\n\nYour record will only be saved locally."), aMotd + sizeof(aMotd) - 1);
+			str_append(aMotd, "\"");
+			if(GameClient()->m_LocalServer.RunServer({"sv_register 0", "sv_map Tutorial", aMotd}))
+			{
+				m_JoinTutorial.m_LocalServerState = CJoinTutorial::ELocalServerState::WAITING_START;
+				m_JoinTutorial.m_StateChange = time_get_nanoseconds();
+			}
+			else
+			{
+				ShowFinalErrorMessage();
+			}
+		};
+		if(m_JoinTutorial.m_LocalServerState == CJoinTutorial::ELocalServerState::TRY)
+		{
+			if(LastStateChangeSeconds >= RefreshDelay)
+			{
+				if(GameClient()->m_LocalServer.IsServerRunning())
+				{
+					GameClient()->m_LocalServer.KillServer();
+					m_JoinTutorial.m_LocalServerState = CJoinTutorial::ELocalServerState::WAITING_STOP;
+					m_JoinTutorial.m_StateChange = time_get_nanoseconds();
+				}
+				else
+				{
+					RunServer();
+				}
+			}
+			else
+			{
+				pProgressLabel = Localize("Could not find online Tutorial server.\nStarting and connecting to local server…");
+			}
+		}
+		else if(m_JoinTutorial.m_LocalServerState == CJoinTutorial::ELocalServerState::WAITING_STOP)
+		{
+			if(LastStateChangeSeconds >= 5.0f)
+			{
+				ShowFinalErrorMessage();
+			}
+			else
+			{
+				if(!GameClient()->m_LocalServer.IsServerRunning())
+				{
+					RunServer();
+				}
+
+				pProgressLabel = Localize("Waiting for local server to stop…");
+				ProgressDeterminate = false;
+			}
+		}
+		else if(m_JoinTutorial.m_LocalServerState == CJoinTutorial::ELocalServerState::WAITING_START)
+		{
+			if(LastStateChangeSeconds >= 5.0f)
+			{
+				ShowFinalErrorMessage();
+			}
+			else
+			{
+				if(LastStateChangeSeconds >= 2.0f &&
+					GameClient()->m_LocalServer.IsServerRunning())
+				{
+					Client()->Connect("localhost");
+				}
+
+				pProgressLabel = Localize("Waiting for local server to start…");
+				ProgressDeterminate = false;
+			}
+		}
+
+		if(pProgressLabel != nullptr)
+		{
+			Ui()->RenderProgressSpinner(ProgressIndicator.Center(), 12.0f, {.m_Progress = ProgressDeterminate ? (LastStateChangeSeconds / RefreshDelay) : -1.0f});
+			Ui()->DoLabel(&ProgressLabel, pProgressLabel, 20.0f, TEXTALIGN_ML);
+		}
+
+		static CButtonContainer s_Button;
+		if(DoButton_Menu(&s_Button, Localize("Cancel"), 0, &ButtonBar) ||
+			Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE) ||
+			Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			m_Popup = POPUP_NONE;
+		}
+	}
+	else if(m_Popup == POPUP_POINTS)
+	{
+		Box.HSplitBottom(20.0f, &Box, nullptr);
+		Box.HSplitBottom(24.0f, &Box, &Part);
+		Part.VMargin(120.0f, &Part);
+
+		if(Client()->InfoState() == IClient::EInfoState::SUCCESS && Client()->Points() > 50)
+		{
+			CUIRect Yes, No;
+			Part.VSplitMid(&No, &Yes, 40.0f);
+			static CButtonContainer s_ButtonNo;
+			if(DoButton_Menu(&s_ButtonNo, Localize("No"), 0, &No) ||
+				Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+			{
+				m_Popup = POPUP_FIRST_LAUNCH;
+			}
+
+			static CButtonContainer s_ButtonYes;
+			if(DoButton_Menu(&s_ButtonYes, Localize("Yes"), 0, &Yes) ||
+				Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+			{
+				m_Popup = POPUP_NONE;
+			}
+		}
+		else
+		{
+			static CButtonContainer s_Button;
+			if(DoButton_Menu(&s_Button, Localize("Cancel"), 0, &Part) ||
+				Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE) ||
+				Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER) ||
+				Client()->InfoState() == IClient::EInfoState::SUCCESS)
+			{
+				m_Popup = POPUP_NONE;
+			}
+			if(Client()->InfoState() == IClient::EInfoState::ERROR)
+			{
+				PopupMessage(Localize("Error checking player name"), Localize("Could not check for existing player with your name. Check your internet connection."), Localize("Ok"));
+			}
+		}
+	}
+	else if(m_Popup == POPUP_WARNING)
+	{
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+		Part.VMargin(120.0f, &Part);
+
+		static CButtonContainer s_Button;
+		if(DoButton_Menu(&s_Button, pButtonText, 0, &Part) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER) || (m_PopupWarningDuration > 0s && time_get_nanoseconds() - m_PopupWarningLastTime >= m_PopupWarningDuration))
+		{
+			m_Popup = POPUP_NONE;
+			SetActive(false);
+		}
+	}
+	else if(m_Popup == POPUP_SAVE_SKIN)
+	{
+		CUIRect Label, TextBox, Yes, No;
+
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+		Part.VMargin(80.0f, &Part);
+
+		Part.VSplitMid(&No, &Yes);
+
+		Yes.VMargin(20.0f, &Yes);
+		No.VMargin(20.0f, &No);
+
+		static CButtonContainer s_ButtonNo;
+		if(DoButton_Menu(&s_ButtonNo, Localize("No"), 0, &No) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+			m_Popup = POPUP_NONE;
+
+		static CButtonContainer s_ButtonYes;
+		if(DoButton_Menu(&s_ButtonYes, Localize("Yes"), m_SkinNameInput.IsEmpty() ? 1 : 0, &Yes) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			if(!str_valid_filename(m_SkinNameInput.GetString()))
+			{
+				PopupMessage(Localize("Error"), Localize("This name cannot be used for files and folders"), Localize("Ok"), POPUP_SAVE_SKIN);
+			}
+			else if(CSkins7::IsSpecialSkin(m_SkinNameInput.GetString()))
+			{
+				PopupMessage(Localize("Error"), Localize("Unable to save the skin with a reserved name"), Localize("Ok"), POPUP_SAVE_SKIN);
+			}
+			else if(!GameClient()->m_Skins7.SaveSkinfile(m_SkinNameInput.GetString(), m_Dummy))
+			{
+				PopupMessage(Localize("Error"), Localize("Unable to save the skin"), Localize("Ok"), POPUP_SAVE_SKIN);
+			}
+			else
+			{
+				m_Popup = POPUP_NONE;
+				m_SkinList7LastRefreshTime = std::nullopt;
+			}
+		}
+
+		Box.HSplitBottom(60.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+
+		Part.VMargin(60.0f, &Label);
+		Label.VSplitLeft(100.0f, &Label, &TextBox);
+		TextBox.VSplitLeft(20.0f, nullptr, &TextBox);
+		Ui()->DoLabel(&Label, Localize("Name"), 18.0f, TEXTALIGN_ML);
+		Ui()->DoClearableEditBox(&m_SkinNameInput, &TextBox, 12.0f);
+	}
+	else
+	{
+		Box.HSplitBottom(20.f, &Box, &Part);
+		Box.HSplitBottom(24.f, &Box, &Part);
+		Part.VMargin(120.0f, &Part);
+
+		static CButtonContainer s_Button;
+		if(DoButton_Menu(&s_Button, pButtonText, 0, &Part) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER))
+		{
+			if(m_Popup == POPUP_DISCONNECTED && Client()->ReconnectTime() > 0)
+				Client()->SetReconnectTime(0);
+			m_Popup = POPUP_NONE;
+		}
+	}
+
+	if(m_Popup == POPUP_NONE)
+		Ui()->SetActiveItem(nullptr);
+}
+
+void CMenus::RenderPopupConnecting(CUIRect Screen)
+{
+	const float FontSize = 20.0f;
+
+	CUIRect Box, Label;
+	Screen.Margin(150.0f, &Box);
+	DrawPopupBox(Box, ColorRGBA(0.0f, 0.0f, 0.0f, 0.5f));
+	Box.Margin(20.0f, &Box);
+
+	Box.HSplitTop(24.0f, &Label, &Box);
+	Ui()->DoLabel(&Label, Localize("Connecting to"), 24.0f, TEXTALIGN_MC);
+
+	Box.HSplitTop(20.0f, nullptr, &Box);
+	Box.HSplitTop(24.0f, &Label, &Box);
+	SLabelProperties Props;
+	Props.m_MaxWidth = Label.w;
+	Props.m_EllipsisAtEnd = true;
+	Ui()->DoLabel(&Label, Client()->ConnectAddressString(), FontSize, TEXTALIGN_MC, Props);
+
+	if(time_get() - Client()->StateStartTime() > time_freq())
+	{
+		const char *pConnectivityLabel = "";
+		switch(Client()->UdpConnectivity(Client()->ConnectNetTypes()))
+		{
+		case IClient::CONNECTIVITY_UNKNOWN:
+			break;
+		case IClient::CONNECTIVITY_CHECKING:
+			pConnectivityLabel = Localize("Trying to determine UDP connectivity…");
+			break;
+		case IClient::CONNECTIVITY_UNREACHABLE:
+			pConnectivityLabel = Localize("UDP seems to be filtered.");
+			break;
+		case IClient::CONNECTIVITY_DIFFERING_UDP_TCP_IP_ADDRESSES:
+			pConnectivityLabel = Localize("UDP and TCP IP addresses seem to be different. Try disabling VPN, proxy or network accelerators.");
+			break;
+		case IClient::CONNECTIVITY_REACHABLE:
+			pConnectivityLabel = Localize("No answer from server yet.");
+			break;
+		}
+		if(pConnectivityLabel[0] != '\0')
+		{
+			Box.HSplitTop(20.0f, nullptr, &Box);
+			Box.HSplitTop(24.0f, &Label, &Box);
+			SLabelProperties ConnectivityLabelProps;
+			ConnectivityLabelProps.m_MaxWidth = Label.w;
+			if(TextRender()->TextWidth(FontSize, pConnectivityLabel) > Label.w)
+				Ui()->DoLabel(&Label, pConnectivityLabel, FontSize, TEXTALIGN_ML, ConnectivityLabelProps);
+			else
+				Ui()->DoLabel(&Label, pConnectivityLabel, FontSize, TEXTALIGN_MC);
+		}
+	}
+
+	CUIRect Button;
+	Box.HSplitBottom(24.0f, &Box, &Button);
+	Button.VMargin(100.0f, &Button);
+
+	static CButtonContainer s_Button;
+	if(DoButton_Menu(&s_Button, Localize("Cancel"), 0, &Button) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+	{
+		Client()->Disconnect();
+		Ui()->SetActiveItem(nullptr);
+		RefreshBrowserTab(true);
+	}
+}
+
+void CMenus::RenderPopupLoading(CUIRect Screen)
+{
+	char aTitle[256];
+	char aLabel1[128];
+	char aLabel2[128];
+	if(Client()->MapDownloadTotalsize() > 0)
+	{
+		const int64_t Now = time_get();
+		if(Now - m_DownloadLastCheckTime >= time_freq())
+		{
+			if(m_DownloadLastCheckSize > Client()->MapDownloadAmount())
+			{
+				// map downloaded restarted
+				m_DownloadLastCheckSize = 0;
+			}
+
+			// update download speed
+			const float Diff = (Client()->MapDownloadAmount() - m_DownloadLastCheckSize) / ((int)((Now - m_DownloadLastCheckTime) / time_freq()));
+			const float StartDiff = m_DownloadLastCheckSize - 0.0f;
+			if(StartDiff + Diff > 0.0f)
+				m_DownloadSpeed = (Diff / (StartDiff + Diff)) * (Diff / 1.0f) + (StartDiff / (Diff + StartDiff)) * m_DownloadSpeed;
+			else
+				m_DownloadSpeed = 0.0f;
+			m_DownloadLastCheckTime = Now;
+			m_DownloadLastCheckSize = Client()->MapDownloadAmount();
+		}
+
+		str_format(aTitle, sizeof(aTitle), "%s: %s", Localize("Downloading map"), Client()->MapDownloadName());
+
+		str_format(aLabel1, sizeof(aLabel1), Localize("%d/%d KiB (%.1f KiB/s)"), Client()->MapDownloadAmount() / 1024, Client()->MapDownloadTotalsize() / 1024, m_DownloadSpeed / 1024.0f);
+
+		const int SecondsLeft = std::max(1, m_DownloadSpeed > 0.0f ? static_cast<int>((Client()->MapDownloadTotalsize() - Client()->MapDownloadAmount()) / m_DownloadSpeed) : 1);
+		const int MinutesLeft = SecondsLeft / 60;
+		if(MinutesLeft > 0)
+		{
+			str_format(aLabel2, sizeof(aLabel2), MinutesLeft == 1 ? Localize("%i minute left") : Localize("%i minutes left"), MinutesLeft);
+		}
+		else
+		{
+			str_format(aLabel2, sizeof(aLabel2), SecondsLeft == 1 ? Localize("%i second left") : Localize("%i seconds left"), SecondsLeft);
+		}
+	}
+	else
+	{
+		str_copy(aTitle, Localize("Connected"));
+		switch(Client()->LoadingStateDetail())
+		{
+		case IClient::LOADING_STATE_DETAIL_INITIAL:
+			str_copy(aLabel1, Localize("Getting game info"));
+			break;
+		case IClient::LOADING_STATE_DETAIL_LOADING_MAP:
+			str_copy(aLabel1, Localize("Loading map file from storage"));
+			break;
+		case IClient::LOADING_STATE_DETAIL_LOADING_DEMO:
+			str_copy(aLabel1, Localize("Loading demo file from storage"));
+			break;
+		case IClient::LOADING_STATE_DETAIL_SENDING_READY:
+			str_copy(aLabel1, Localize("Requesting to join the game"));
+			break;
+		case IClient::LOADING_STATE_DETAIL_GETTING_READY:
+			str_copy(aLabel1, Localize("Sending initial client info"));
+			break;
+		default:
+			dbg_assert_failed("Invalid loading state %d for RenderPopupLoading", static_cast<int>(Client()->LoadingStateDetail()));
+		}
+		aLabel2[0] = '\0';
+	}
+
+	const float FontSize = 20.0f;
+
+	CUIRect Box, Label;
+	Screen.Margin(150.0f, &Box);
+	DrawPopupBox(Box, ColorRGBA(0.0f, 0.0f, 0.0f, 0.5f));
+	Box.Margin(20.0f, &Box);
+
+	Box.HSplitTop(24.0f, &Label, &Box);
+	Ui()->DoLabel(&Label, aTitle, 24.0f, TEXTALIGN_MC);
+
+	Box.HSplitTop(20.0f, nullptr, &Box);
+	Box.HSplitTop(24.0f, &Label, &Box);
+	Ui()->DoLabel(&Label, aLabel1, FontSize, TEXTALIGN_MC);
+
+	if(aLabel2[0] != '\0')
+	{
+		Box.HSplitTop(20.0f, nullptr, &Box);
+		Box.HSplitTop(24.0f, &Label, &Box);
+		SLabelProperties ExtraTextProps;
+		ExtraTextProps.m_MaxWidth = Label.w;
+		if(TextRender()->TextWidth(FontSize, aLabel2) > Label.w)
+			Ui()->DoLabel(&Label, aLabel2, FontSize, TEXTALIGN_ML, ExtraTextProps);
+		else
+			Ui()->DoLabel(&Label, aLabel2, FontSize, TEXTALIGN_MC);
+	}
+
+	if(Client()->MapDownloadTotalsize() > 0)
+	{
+		CUIRect ProgressBar;
+		Box.HSplitTop(20.0f, nullptr, &Box);
+		Box.HSplitTop(24.0f, &ProgressBar, &Box);
+		ProgressBar.VMargin(20.0f, &ProgressBar);
+		Ui()->RenderProgressBar(ProgressBar, Client()->MapDownloadAmount() / (float)Client()->MapDownloadTotalsize());
+	}
+
+	CUIRect Button;
+	Box.HSplitBottom(24.0f, &Box, &Button);
+	Button.VMargin(100.0f, &Button);
+
+	static CButtonContainer s_Button;
+	if(DoButton_Menu(&s_Button, Localize("Cancel"), 0, &Button) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+	{
+		Client()->Disconnect();
+		Ui()->SetActiveItem(nullptr);
+		RefreshBrowserTab(true);
+	}
+}
+
+#if defined(CONF_VIDEORECORDER)
+void CMenus::PopupConfirmDemoReplaceVideo()
+{
+	char aBuf[IO_MAX_PATH_LENGTH];
+	str_format(aBuf, sizeof(aBuf), "%s/%s.demo", m_aCurrentDemoFolder, m_aCurrentDemoSelectionName);
+	char aVideoName[IO_MAX_PATH_LENGTH];
+	str_copy(aVideoName, m_DemoRenderInput.GetString());
+	const char *pError = Client()->DemoPlayer_Render(aBuf, m_DemolistStorageType, aVideoName, m_Speed, m_StartPaused);
+	m_Speed = DEMO_SPEED_INDEX_DEFAULT;
+	m_StartPaused = false;
+	m_LastPauseChange = -1.0f;
+	m_LastSpeedChange = -1.0f;
+	if(pError)
+	{
+		m_DemoRenderInput.Clear();
+		PopupMessage(Localize("Error loading demo"), pError, Localize("Ok"));
+	}
+}
+#endif
+
+void CMenus::SetActive(bool Active)
+{
+	if(Active != m_MenuActive)
+	{
+		Ui()->SetHotItem(nullptr);
+		Ui()->SetActiveItem(nullptr);
+	}
+	m_MenuActive = Active;
+	if(!m_MenuActive)
+	{
+		if(m_NeedSendinfo)
+		{
+			GameClient()->SendInfo(false);
+			m_NeedSendinfo = false;
+		}
+
+		if(m_NeedSendDummyinfo)
+		{
+			GameClient()->SendDummyInfo(false);
+			m_NeedSendDummyinfo = false;
+		}
+
+		if(Client()->State() == IClient::STATE_ONLINE)
+		{
+			GameClient()->OnRelease();
+		}
+	}
+	else if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
+	{
+		GameClient()->OnRelease();
+	}
+}
+
+void CMenus::OnShutdown()
+{
+	ShutdownAssetCatalog();
+	m_CommunityIcons.Shutdown();
+}
+
+bool CMenus::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
+{
+	if(!m_MenuActive)
+		return false;
+
+	Ui()->ConvertMouseMove(&x, &y, CursorType);
+	Ui()->OnCursorMove(x, y);
+
+	return true;
+}
+
+bool CMenus::OnInput(const IInput::CEvent &Event)
+{
+	// Escape key is always handled to activate/deactivate menu
+	if((Event.m_Flags & IInput::FLAG_PRESS && Event.m_Key == KEY_ESCAPE) || IsActive())
+	{
+		Ui()->OnInput(Event);
+		return true;
+	}
+	return false;
+}
+
+void CMenus::OnStateChange(int NewState, int OldState)
+{
+	// reset active item
+	Ui()->SetActiveItem(nullptr);
+
+	if(OldState == IClient::STATE_ONLINE || OldState == IClient::STATE_OFFLINE)
+		TextRender()->DeleteTextContainer(m_MotdTextContainerIndex);
+
+	if(NewState == IClient::STATE_OFFLINE)
+	{
+		if(OldState >= IClient::STATE_ONLINE && NewState < IClient::STATE_QUITTING)
+			UpdateMusicState();
+		m_Popup = POPUP_NONE;
+		if(Client()->ErrorString() && Client()->ErrorString()[0] != 0)
+		{
+			if(str_find(Client()->ErrorString(), "password"))
+			{
+				m_Popup = POPUP_PASSWORD;
+				m_PasswordInput.SelectAll();
+				Ui()->SetActiveItem(&m_PasswordInput);
+			}
+			else
+			{
+				m_Popup = POPUP_DISCONNECTED;
+			}
+		}
+	}
+	else if(NewState == IClient::STATE_LOADING)
+	{
+		m_DownloadLastCheckTime = time_get();
+		m_DownloadLastCheckSize = 0;
+		m_DownloadSpeed = 0.0f;
+	}
+	else if(NewState == IClient::STATE_ONLINE || NewState == IClient::STATE_DEMOPLAYBACK)
+	{
+		if(m_Popup != POPUP_WARNING)
+		{
+			m_Popup = POPUP_NONE;
+			SetActive(false);
+		}
+	}
+}
+
+void CMenus::OnWindowResize()
+{
+	TextRender()->DeleteTextContainer(m_MotdTextContainerIndex);
+}
+
+void CMenus::OnRender()
+{
+	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		SetActive(true);
+
+	if(Client()->State() == IClient::STATE_ONLINE && GameClient()->m_ServerMode == CGameClient::SERVERMODE_PUREMOD)
+	{
+		Client()->Disconnect();
+		SetActive(true);
+		PopupMessage(Localize("Disconnected"), Localize("The server is running a non-standard tuning on a pure game type."), Localize("Ok"));
+	}
+
+	if(!IsActive())
+	{
+		if(Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+		{
+			SetActive(true);
+		}
+		else if(Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		{
+			Ui()->ClearHotkeys();
+			return;
+		}
+	}
+
+	Ui()->StartCheck();
+	UpdateColors();
+
+	Ui()->Update();
+
+	if(IsActive())
+		Ui()->DoBackButton();
+
+	Render();
+
+	if(IsActive())
+	{
+		Ui()->RenderBackButton();
+		RenderTools()->RenderCursor(Ui()->MousePos(), 24.0f);
+	}
+
+	// render debug information
+	if(g_Config.m_Debug)
+		Ui()->DebugRender(2.0f, Ui()->Screen()->h - 12.0f);
+
+	if(Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+		SetActive(false);
+
+	Ui()->FinishCheck();
+	Ui()->ClearHotkeys();
+}
+
+void CMenus::UpdateColors()
+{
+	ms_GuiColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_UiColor, true));
+
+	ms_ColorTabbarInactiveOutgame = ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f);
+	ms_ColorTabbarActiveOutgame = ColorRGBA(0.0f, 0.0f, 0.0f, 0.5f);
+	ms_ColorTabbarHoverOutgame = ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f);
+
+	const float ColorIngameScaleI = 0.5f;
+	const float ColorIngameScaleA = 0.2f;
+
+	ms_ColorTabbarInactiveIngame = ColorRGBA(
+		ms_GuiColor.r * ColorIngameScaleI,
+		ms_GuiColor.g * ColorIngameScaleI,
+		ms_GuiColor.b * ColorIngameScaleI,
+		ms_GuiColor.a * 0.8f);
+
+	ms_ColorTabbarActiveIngame = ColorRGBA(
+		ms_GuiColor.r * ColorIngameScaleA,
+		ms_GuiColor.g * ColorIngameScaleA,
+		ms_GuiColor.b * ColorIngameScaleA,
+		ms_GuiColor.a);
+
+	ms_ColorTabbarHoverIngame = ColorRGBA(1.0f, 1.0f, 1.0f, 0.75f);
+}
+
+void CMenus::SplitMenuScreen(const CUIRect &Screen, CUIRect *pTabBar, CUIRect *pMainView) const
+{
+	if(!CUi::MenuRedesign())
+	{
+		Screen.HSplitTop(24.0f, pTabBar, pMainView);
+		return;
+	}
+	// Freedom menu redesign: floating navbar and page card with breathing room around them
+	CUIRect View;
+	Screen.VMargin(12.0f, &View);
+	View.HSplitTop(6.0f, nullptr, &View);
+	View.HSplitBottom(10.0f, &View, nullptr);
+	View.HSplitTop(30.0f, pTabBar, &View);
+	View.HSplitTop(8.0f, nullptr, pMainView);
+}
+
+void CMenus::RenderPageTransition(const CUIRect &MainView, int PageKey)
+{
+	// Freedom menu redesign: new page content fades in from the background
+	static int s_LastPageKey = -1;
+	static float s_TransitionStart = -10.0f;
+	const float Now = Client()->GlobalTime();
+	if(PageKey != s_LastPageKey)
+	{
+		if(s_LastPageKey != -1)
+			s_TransitionStart = Now;
+		s_LastPageKey = PageKey;
+	}
+	if(!CUi::MenuRedesign())
+		return;
+	constexpr float Duration = 0.25f;
+	const float Progress = std::clamp((Now - s_TransitionStart) / Duration, 0.0f, 1.0f);
+	if(Progress >= 1.0f)
+		return;
+	const float Eased = 1.0f - (1.0f - Progress) * (1.0f - Progress) * (1.0f - Progress);
+	MainView.Draw(ColorRGBA(0.02f, 0.02f, 0.03f, 0.85f * (1.0f - Eased)), IGraphics::CORNER_ALL, 14.0f);
+}
+
+void CMenus::DrawPopupBox(const CUIRect &Box, ColorRGBA DefaultColor) const
+{
+	if(!CUi::MenuRedesign())
+	{
+		Box.Draw(DefaultColor, IGraphics::CORNER_ALL, 15.0f);
+		return;
+	}
+	// Freedom menu redesign: dim everything behind, glass card with a thin light border
+	Ui()->Screen()->Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.45f), IGraphics::CORNER_NONE, 0.0f);
+	const bool Warning = DefaultColor.r > DefaultColor.g + 0.1f;
+	Box.Draw(Warning ? ColorRGBA(1.0f, 0.45f, 0.45f, 0.3f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.14f), IGraphics::CORNER_ALL, 18.0f);
+	CUIRect Inner;
+	Box.Margin(1.0f, &Inner);
+	Inner.Draw(Warning ? ColorRGBA(0.2f, 0.035f, 0.045f, 0.97f) : ColorRGBA(0.05f, 0.05f, 0.065f, 0.97f), IGraphics::CORNER_ALL, 17.0f);
+	// small handle on top
+	const CUIRect Handle = {Box.x + Box.w / 2.0f - 18.0f, Box.y + 7.0f, 36.0f, 3.0f};
+	Handle.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_ALL, 1.5f);
+}
+
+void CMenus::DrawMenuPanel(const CUIRect &Rect, int Corners, float Rounding) const
+{
+	if(CUi::MenuRedesign())
+		Rect.Draw(ColorRGBA(0.02f, 0.02f, 0.03f, 0.55f), IGraphics::CORNER_ALL, 14.0f);
+	else
+		Rect.Draw(ms_ColorTabbarActive, Corners, Rounding);
+}
+
+// Freedom: radial falloff of the soft glows: bright core, long soft tail, exactly 0 at the edge
+static float SoftGlowFalloff(float T)
+{
+	const float Falloff = 1.0f - T;
+	return Falloff * Falloff * (1.0f + T) * std::exp(-1.5f * T * T);
+}
+
+void CMenus::CreateSoftGlowTexture()
+{
+	// The falloff is baked into a white texture once, so every glow is a single textured quad
+	// instead of thousands of ring segments that were rebuilt and streamed to the GPU each frame.
+	constexpr int Size = 256;
+	CImageInfo Image;
+	Image.m_Width = Size;
+	Image.m_Height = Size;
+	Image.m_Format = CImageInfo::FORMAT_RGBA;
+	Image.Allocate();
+	for(int y = 0; y < Size; ++y)
+	{
+		for(int x = 0; x < Size; ++x)
+		{
+			const float Dx = (x + 0.5f) / (Size / 2.0f) - 1.0f;
+			const float Dy = (y + 0.5f) / (Size / 2.0f) - 1.0f;
+			const float T = std::sqrt(Dx * Dx + Dy * Dy);
+			uint8_t *pPixel = &Image.m_pData[((size_t)y * Size + x) * 4];
+			pPixel[0] = 255;
+			pPixel[1] = 255;
+			pPixel[2] = 255;
+			pPixel[3] = T < 1.0f ? (uint8_t)std::clamp(std::round(SoftGlowFalloff(T) * 255.0f), 0.0f, 255.0f) : 0;
+		}
+	}
+	m_SoftGlowTexture = Graphics()->LoadTextureRawMove(Image, 0, "freedom_soft_glow");
+}
+
+// Freedom: bakes an alpha profile (x, y in -1..1) into a white texture; with mipmaps, so the small
+// sprites stay smooth and round instead of the aliased little polygons
+template<typename TProfile>
+static IGraphics::CTextureHandle BakeSpriteTexture(IGraphics *pGraphics, int Size, const char *pName, TProfile &&Profile)
+{
+	CImageInfo Image;
+	Image.m_Width = Size;
+	Image.m_Height = Size;
+	Image.m_Format = CImageInfo::FORMAT_RGBA;
+	Image.Allocate();
+	for(int y = 0; y < Size; ++y)
+	{
+		for(int x = 0; x < Size; ++x)
+		{
+			const float Dx = (x + 0.5f) / (Size / 2.0f) - 1.0f;
+			const float Dy = (y + 0.5f) / (Size / 2.0f) - 1.0f;
+			uint8_t *pPixel = &Image.m_pData[((size_t)y * Size + x) * 4];
+			pPixel[0] = 255;
+			pPixel[1] = 255;
+			pPixel[2] = 255;
+			pPixel[3] = (uint8_t)std::clamp(std::round(Profile(Dx, Dy) * 255.0f), 0.0f, 255.0f);
+		}
+	}
+	return pGraphics->LoadTextureRawMove(Image, 0, pName);
+}
+
+static float DustSmoothStep(float Edge0, float Edge1, float x)
+{
+	const float t = std::clamp((x - Edge0) / (Edge1 - Edge0), 0.0f, 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+// Freedom: integer hash -> [0, 1), so every dust particle has fixed random traits without any state
+static float DustRandom(uint32_t Index, uint32_t Key)
+{
+	uint32_t Hash = Index * 0x9E3779B1u + Key * 0x85EBCA77u + 0x27D4EB2Fu;
+	Hash ^= Hash >> 15;
+	Hash *= 0x2C1B3C6Du;
+	Hash ^= Hash >> 12;
+	Hash *= 0x297A2D39u;
+	Hash ^= Hash >> 15;
+	return (Hash & 0xFFFFFFu) / 16777216.0f;
+}
+
+void CMenus::CreateDustTextures()
+{
+	// a mote: small crisp round core with a soft halo
+	m_DustMoteTexture = BakeSpriteTexture(Graphics(), 64, "freedom_dust_mote", [](float x, float y) {
+		const float r = std::sqrt(x * x + y * y);
+		if(r >= 1.0f)
+			return 0.0f;
+		const float Core = std::clamp((0.24f - r) / 0.08f + 0.5f, 0.0f, 1.0f);
+		const float Halo = 0.5f * (1.0f - r) * (1.0f - r) * std::exp(-2.6f * r * r);
+		return Core + Halo * (1.0f - Core);
+	});
+	// out of focus lens bokeh: a soft disc with a slightly brighter rim
+	m_DustBokehTexture = BakeSpriteTexture(Graphics(), 128, "freedom_dust_bokeh", [](float x, float y) {
+		const float r = std::sqrt(x * x + y * y);
+		if(r >= 1.0f)
+			return 0.0f;
+		const float Disc = std::clamp((0.9f - r) / 0.09f + 0.5f, 0.0f, 1.0f);
+		return Disc * (0.42f + 0.58f * std::pow(DustSmoothStep(0.45f, 0.88f, r), 1.5f));
+	});
+	// a sparkle: four long thin rays, four short faint diagonal ones, a bright core with a little glow
+	m_DustGlintTexture = BakeSpriteTexture(Graphics(), 128, "freedom_dust_glint", [](float x, float y) {
+		const float r = std::sqrt(x * x + y * y);
+		if(r >= 1.0f)
+			return 0.0f;
+		const auto Ray = [](float Along, float Across, float Width, float Length) {
+			const float Fall = std::max(0.0f, 1.0f - std::fabs(Along) * Length);
+			return std::exp(-(Across / Width) * (Across / Width)) * Fall * Fall * Fall;
+		};
+		const float u = (x + y) * 0.70710678f;
+		const float v = (x - y) * 0.70710678f;
+		const float Rays = Ray(x, y, 0.045f, 1.0f) + Ray(y, x, 0.045f, 1.0f) + 0.3f * (Ray(u, v, 0.035f, 1.9f) + Ray(v, u, 0.035f, 1.9f));
+		const float Core = std::exp(-(r / 0.13f) * (r / 0.13f)) + 0.25f * std::exp(-(r / 0.35f) * (r / 0.35f));
+		return std::min(1.0f, Rays + Core);
+	});
+}
+
+void CMenus::RenderRedesignDust(float ScreenWidth, float ScreenHeight, float Time, const vec3 *pLights, int NumLights)
+{
+	constexpr float Pi2 = 2.0f * pi;
+	constexpr float Margin = 18.0f; // particles wrap around this far outside the screen, faded out
+
+	// how much light falls on a point: the dust is lit brighter inside the drifting glows
+	const auto LightAt = [&](float x, float y) {
+		float Light = 0.0f;
+		for(int i = 0; i < NumLights; ++i)
+		{
+			const float T = length(vec2(x - pLights[i].x, y - pLights[i].y)) / pLights[i].z;
+			if(T < 1.0f)
+				Light += SoftGlowFalloff(T);
+		}
+		return std::min(Light, 1.0f);
+	};
+
+	// gentle smoothed mouse parallax: the nearer a layer, the more it shifts
+	{
+		const CUIRect *pScreen = Ui()->Screen();
+		const vec2 Mouse = Ui()->MousePos();
+		const vec2 Target = vec2(std::clamp(Mouse.x / pScreen->w * 2.0f - 1.0f, -1.0f, 1.0f), std::clamp(Mouse.y / pScreen->h * 2.0f - 1.0f, -1.0f, 1.0f));
+		m_DustParallax += (Target - m_DustParallax) * (1.0f - std::exp(-Client()->RenderFrameTime() * 3.0f));
+	}
+
+	struct SDustLayer
+	{
+		int m_Count;
+		float m_SizeMin, m_SizeMax, m_SpeedMin, m_SpeedMax, m_AlphaMin, m_AlphaMax, m_Wander, m_Parallax;
+		uint32_t m_Seed;
+	};
+	static constexpr SDustLayer s_aLayers[] = {
+		{64, 0.35f, 0.6f, 0.8f, 1.6f, 0.14f, 0.36f, 4.0f, 2.0f, 1000}, // far: tiny sharp specks
+		{34, 0.75f, 1.2f, 2.0f, 3.4f, 0.30f, 0.62f, 7.0f, 4.0f, 2000}, // mid: glowing motes, some of them sparkle
+		{10, 1.7f, 2.6f, 4.5f, 7.0f, 0.11f, 0.22f, 10.0f, 8.0f, 3000}, // near: big and out of focus
+	};
+	struct SDustParticle
+	{
+		float m_X, m_Y, m_Size, m_Alpha, m_Twinkle;
+		uint32_t m_Seed;
+	};
+	const auto MakeParticle = [&](const SDustLayer &Layer, int i) {
+		const uint32_t Seed = Layer.m_Seed + (uint32_t)i;
+		const float SpanW = ScreenWidth + 2.0f * Margin;
+		const float SpanH = ScreenHeight + 2.0f * Margin;
+		const float Speed = mix(Layer.m_SpeedMin, Layer.m_SpeedMax, DustRandom(Seed, 3));
+		// slow rise with an organic sway (two sines sideways, one up and down)
+		float x = DustRandom(Seed, 0) * SpanW - Margin;
+		x += std::sin(Time * (0.11f + 0.17f * DustRandom(Seed, 4)) + DustRandom(Seed, 5) * Pi2) * Layer.m_Wander;
+		x += std::sin(Time * (0.37f + 0.23f * DustRandom(Seed, 6)) + DustRandom(Seed, 7) * Pi2) * Layer.m_Wander * 0.35f;
+		float y = SpanH - std::fmod(DustRandom(Seed, 1) * SpanH + Time * Speed, SpanH) - Margin;
+		y += std::sin(Time * (0.23f + 0.2f * DustRandom(Seed, 12)) + DustRandom(Seed, 13) * Pi2) * Layer.m_Wander * 0.3f;
+		const float Twinkle = 0.5f + 0.5f * std::sin(Time * (0.45f + 1.3f * DustRandom(Seed, 8)) + DustRandom(Seed, 9) * Pi2);
+		const float Fade = DustSmoothStep(-0.04f, 0.1f, y / ScreenHeight) * DustSmoothStep(-0.04f, 0.1f, 1.0f - y / ScreenHeight);
+		const float Alpha = mix(Layer.m_AlphaMin, Layer.m_AlphaMax, DustRandom(Seed, 10)) * (0.35f + 0.65f * Twinkle) * Fade * (0.6f + 0.9f * LightAt(x, y));
+		return SDustParticle{x - m_DustParallax.x * Layer.m_Parallax, y - m_DustParallax.y * Layer.m_Parallax,
+			mix(Layer.m_SizeMin, Layer.m_SizeMax, DustRandom(Seed, 2)), Alpha, Twinkle, Seed};
+	};
+	const auto DrawSprite = [&](float x, float y, float Half, ColorRGBA Color) {
+		Graphics()->SetColor(Color);
+		const IGraphics::CQuadItem Item(x - Half, y - Half, Half * 2.0f, Half * 2.0f);
+		Graphics()->QuadsDrawTL(&Item, 1);
+	};
+
+	// light adds up: additive blending for all of the dust
+	Graphics()->BlendAdditive();
+	Graphics()->WrapClamp();
+
+	// a few big soft lens bokeh far behind, drifting very slowly
+	Graphics()->TextureSet(m_DustBokehTexture);
+	Graphics()->QuadsBegin();
+	for(uint32_t i = 0; i < 8; ++i)
+	{
+		const uint32_t Seed = 5000 + i;
+		const float Radius = mix(8.0f, 22.0f, DustRandom(Seed, 2));
+		const float SpanH = ScreenHeight + 60.0f;
+		const float x = DustRandom(Seed, 0) * ScreenWidth + std::sin(Time * 0.05f + DustRandom(Seed, 5) * Pi2) * 14.0f;
+		const float y = SpanH - std::fmod(DustRandom(Seed, 1) * SpanH + Time * mix(0.5f, 1.3f, DustRandom(Seed, 3)), SpanH) - 30.0f;
+		const float Alpha = mix(0.022f, 0.05f, DustRandom(Seed, 4)) * (0.65f + 0.35f * std::sin(Time * 0.21f + DustRandom(Seed, 6) * Pi2)) * (0.7f + 0.6f * LightAt(x, y));
+		DrawSprite(x - m_DustParallax.x, y - m_DustParallax.y, Radius, ColorRGBA(0.92f, 0.96f, 1.0f, Alpha));
+	}
+	Graphics()->QuadsEnd();
+
+	// far specks and mid motes
+	constexpr int NumFarMid = s_aLayers[0].m_Count + s_aLayers[1].m_Count;
+	SDustParticle aParticles[NumFarMid];
+	int NumParticles = 0;
+	Graphics()->TextureSet(m_DustMoteTexture);
+	Graphics()->QuadsBegin();
+	for(int Layer = 0; Layer < 2; ++Layer)
+	{
+		for(int i = 0; i < s_aLayers[Layer].m_Count; ++i)
+		{
+			const SDustParticle Particle = MakeParticle(s_aLayers[Layer], i);
+			aParticles[NumParticles++] = Particle;
+			DrawSprite(Particle.m_X, Particle.m_Y, Particle.m_Size * 2.0f, ColorRGBA(1.0f, 1.0f, 1.0f, Particle.m_Alpha));
+		}
+	}
+	Graphics()->QuadsEnd();
+
+	// now and then a mote catches the light: a slowly turning four-point sparkle at its twinkle peak
+	Graphics()->TextureSet(m_DustGlintTexture);
+	Graphics()->QuadsBegin();
+	for(int i = s_aLayers[0].m_Count; i < NumParticles; ++i)
+	{
+		const SDustParticle &Particle = aParticles[i];
+		if(DustRandom(Particle.m_Seed, 11) >= 0.4f || Particle.m_Twinkle <= 0.86f || Particle.m_Alpha <= 0.0f)
+			continue;
+		Graphics()->QuadsSetRotation(Time * 0.25f + DustRandom(Particle.m_Seed, 14) * Pi2);
+		const float Strength = DustSmoothStep(0.86f, 1.0f, Particle.m_Twinkle);
+		DrawSprite(Particle.m_X, Particle.m_Y, Particle.m_Size * 6.5f, ColorRGBA(1.0f, 1.0f, 1.0f, std::min(1.0f, Particle.m_Alpha * 1.6f) * Strength));
+	}
+	Graphics()->QuadsSetRotation(0.0f);
+	Graphics()->QuadsEnd();
+
+	// near: big blurry out of focus dust in front
+	Graphics()->TextureSet(m_SoftGlowTexture);
+	Graphics()->QuadsBegin();
+	for(int i = 0; i < s_aLayers[2].m_Count; ++i)
+	{
+		const SDustParticle Particle = MakeParticle(s_aLayers[2], i);
+		DrawSprite(Particle.m_X, Particle.m_Y, Particle.m_Size * 2.4f, ColorRGBA(1.0f, 1.0f, 1.0f, Particle.m_Alpha));
+	}
+	Graphics()->QuadsEnd();
+
+	Graphics()->WrapNormal();
+	Graphics()->BlendNormal();
+}
+
+void CMenus::BeginSoftGlows()
+{
+	Graphics()->WrapClamp();
+	Graphics()->TextureSet(m_SoftGlowTexture);
+	Graphics()->QuadsBegin();
+}
+
+void CMenus::DrawSoftGlowQuad(float CenterX, float CenterY, float Radius, ColorRGBA Color)
+{
+	Graphics()->SetColor(Color);
+	const IGraphics::CQuadItem Item(CenterX - Radius, CenterY - Radius, Radius * 2.0f, Radius * 2.0f);
+	Graphics()->QuadsDrawTL(&Item, 1);
+}
+
+void CMenus::EndSoftGlows()
+{
+	Graphics()->QuadsEnd();
+	Graphics()->WrapNormal();
+}
+
+void CMenus::DrawSoftGlow(float CenterX, float CenterY, float Radius, ColorRGBA Color)
+{
+	BeginSoftGlows();
+	DrawSoftGlowQuad(CenterX, CenterY, Radius, Color);
+	EndSoftGlows();
+}
+
+// Freedom menu redesign: animated black & white background
+void CMenus::RenderRedesignBackground()
+{
+	const float ScreenHeight = 300.0f;
+	const float ScreenWidth = ScreenHeight * Graphics()->ScreenAspect();
+	Graphics()->MapScreenToSize(ScreenWidth, ScreenHeight);
+	const float Time = Client()->GlobalTime();
+
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+
+	// deep black vertical gradient
+	Graphics()->SetColor4(ColorRGBA(0.015f, 0.015f, 0.02f, 1.0f), ColorRGBA(0.015f, 0.015f, 0.02f, 1.0f),
+		ColorRGBA(0.085f, 0.085f, 0.1f, 1.0f), ColorRGBA(0.085f, 0.085f, 0.1f, 1.0f));
+	const IGraphics::CQuadItem Base(0, 0, ScreenWidth, ScreenHeight);
+	Graphics()->QuadsDrawTL(&Base, 1);
+	Graphics()->QuadsEnd();
+
+	// soft white glows drifting slowly (one textured quad each)
+	struct SGlow
+	{
+		float m_X, m_Y, m_Radius, m_Speed, m_Phase;
+	};
+	static const SGlow s_aGlows[] = {
+		{0.22f, 0.28f, 150.0f, 0.07f, 0.0f},
+		{0.80f, 0.72f, 185.0f, 0.05f, 2.1f},
+		{0.55f, 0.05f, 110.0f, 0.09f, 4.0f},
+	};
+	vec3 aLights[std::size(s_aGlows)];
+	BeginSoftGlows();
+	for(size_t i = 0; i < std::size(s_aGlows); ++i)
+	{
+		const SGlow &Glow = s_aGlows[i];
+		const float Cx = Glow.m_X * ScreenWidth + std::sin(Time * Glow.m_Speed + Glow.m_Phase) * 40.0f;
+		const float Cy = Glow.m_Y * ScreenHeight + std::cos(Time * Glow.m_Speed * 0.8f + Glow.m_Phase) * 25.0f;
+		DrawSoftGlowQuad(Cx, Cy, Glow.m_Radius, ColorRGBA(1.0f, 1.0f, 1.0f, 0.075f));
+		aLights[i] = vec3(Cx, Cy, Glow.m_Radius);
+	}
+	EndSoftGlows();
+
+	// thin diagonal lines scrolling slowly
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+	{
+		constexpr float Spacing = 26.0f;
+		constexpr float Thickness = 0.6f;
+		const float Offset = std::fmod(Time * 4.0f, Spacing);
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 0.028f);
+		for(float x = -ScreenHeight - Spacing + Offset; x < ScreenWidth + Spacing; x += Spacing)
+		{
+			const IGraphics::CFreeformItem Line(
+				x, 0.0f, x + Thickness, 0.0f,
+				x + ScreenHeight, ScreenHeight, x + ScreenHeight + Thickness, ScreenHeight);
+			Graphics()->QuadsDrawFreeform(&Line, 1);
+		}
+	}
+	Graphics()->QuadsEnd();
+
+	// dust in the light: far specks, glowing motes with sparkles, big out of focus bokeh
+	RenderRedesignDust(ScreenWidth, ScreenHeight, Time, aLights, (int)std::size(aLights));
+
+	// dark vignette on the edges
+	Graphics()->TextureSet(m_TextureBlob);
+	Graphics()->QuadsBegin();
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	const IGraphics::CQuadItem BlobQuadItem = IGraphics::CQuadItem(-100, -100, ScreenWidth + 200, ScreenHeight + 200);
+	Graphics()->QuadsDrawTL(&BlobQuadItem, 1);
+	Graphics()->QuadsEnd();
+
+	Ui()->MapScreen();
+}
+
+void CMenus::RenderBackground()
+{
+	const float ScreenHeight = 300.0f;
+	const float ScreenWidth = ScreenHeight * Graphics()->ScreenAspect();
+	Graphics()->MapScreenToSize(ScreenWidth, ScreenHeight);
+
+	// render background color
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+	Graphics()->SetColor(ms_GuiColor.WithAlpha(1.0f));
+	const IGraphics::CQuadItem BackgroundQuadItem = IGraphics::CQuadItem(0, 0, ScreenWidth, ScreenHeight);
+	Graphics()->QuadsDrawTL(&BackgroundQuadItem, 1);
+	Graphics()->QuadsEnd();
+
+	// render the tiles
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+	Graphics()->SetColor(0.0f, 0.0f, 0.0f, 0.045f);
+	const float Size = 15.0f;
+	const float OffsetTime = std::fmod(Client()->GlobalTime() * 0.15f, 2.0f);
+	IGraphics::CQuadItem aCheckerItems[64];
+	size_t NumCheckerItems = 0;
+	const int NumItemsWidth = std::ceil(ScreenWidth / Size);
+	const int NumItemsHeight = std::ceil(ScreenHeight / Size);
+	for(int y = -2; y < NumItemsHeight; y++)
+	{
+		for(int x = 0; x < NumItemsWidth + 4; x += 2)
+		{
+			aCheckerItems[NumCheckerItems] = IGraphics::CQuadItem((x - 2 * OffsetTime + (y & 1)) * Size, (y + OffsetTime) * Size, Size, Size);
+			NumCheckerItems++;
+			if(NumCheckerItems == std::size(aCheckerItems))
+			{
+				Graphics()->QuadsDrawTL(aCheckerItems, NumCheckerItems);
+				NumCheckerItems = 0;
+			}
+		}
+	}
+	if(NumCheckerItems != 0)
+		Graphics()->QuadsDrawTL(aCheckerItems, NumCheckerItems);
+	Graphics()->QuadsEnd();
+
+	// render border fade
+	Graphics()->TextureSet(m_TextureBlob);
+	Graphics()->QuadsBegin();
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	const IGraphics::CQuadItem BlobQuadItem = IGraphics::CQuadItem(-100, -100, ScreenWidth + 200, ScreenHeight + 200);
+	Graphics()->QuadsDrawTL(&BlobQuadItem, 1);
+	Graphics()->QuadsEnd();
+
+	// restore screen
+	Ui()->MapScreen();
+}
+
+int CMenus::DoButton_CheckBox_Tristate(const void *pId, const char *pText, TRISTATE Checked, const CUIRect *pRect)
+{
+	switch(Checked)
+	{
+	case TRISTATE::NONE:
+		return DoButton_CheckBox_Common(pId, pText, "", pRect, BUTTONFLAG_LEFT);
+	case TRISTATE::SOME:
+		return DoButton_CheckBox_Common(pId, pText, "O", pRect, BUTTONFLAG_LEFT);
+	case TRISTATE::ALL:
+		return DoButton_CheckBox_Common(pId, pText, "X", pRect, BUTTONFLAG_LEFT);
+	default:
+		dbg_assert_failed("Invalid tristate. Checked: %d", static_cast<int>(Checked));
+	}
+}
+
+int CMenus::MenuImageScan(const char *pName, int IsDir, int DirType, void *pUser)
+{
+	const char *pExtension = ".png";
+	CMenuImage MenuImage;
+	CMenus *pSelf = static_cast<CMenus *>(pUser);
+	if(IsDir || !str_endswith(pName, pExtension) || str_length(pName) - str_length(pExtension) >= (int)sizeof(MenuImage.m_aName))
+		return 0;
+
+	char aPath[IO_MAX_PATH_LENGTH];
+	str_format(aPath, sizeof(aPath), "menuimages/%s", pName);
+
+	CImageInfo Info;
+	if(!pSelf->Graphics()->LoadPng(Info, aPath, DirType))
+	{
+		log_error("menus", "Failed to load menu image from '%s'", aPath);
+		return 0;
+	}
+	if(Info.m_Format != CImageInfo::FORMAT_RGBA)
+	{
+		Info.Free();
+		log_error("menus", "Failed to load menu image from '%s': must be an RGBA image", aPath);
+		return 0;
+	}
+
+	MenuImage.m_OrgTexture = pSelf->Graphics()->LoadTextureRaw(Info, 0, aPath);
+
+	ConvertToGrayscale(Info);
+	MenuImage.m_GreyTexture = pSelf->Graphics()->LoadTextureRawMove(Info, 0, aPath);
+
+	str_truncate(MenuImage.m_aName, sizeof(MenuImage.m_aName), pName, str_length(pName) - str_length(pExtension));
+	pSelf->m_vMenuImages.push_back(MenuImage);
+
+	pSelf->RenderLoading(Localize("Loading DDNet Client"), Localize("Loading menu images"), 0);
+
+	return 0;
+}
+
+const CMenus::CMenuImage *CMenus::FindMenuImage(const char *pName)
+{
+	for(auto &Image : m_vMenuImages)
+		if(str_comp(Image.m_aName, pName) == 0)
+			return &Image;
+	return nullptr;
+}
+
+void CMenus::SetMenuPage(int NewPage)
+{
+	const int OldPage = m_MenuPage;
+	m_MenuPage = NewPage;
+	if(NewPage >= PAGE_INTERNET && NewPage <= PAGE_FAVORITE_COMMUNITY_5)
+	{
+		g_Config.m_UiPage = NewPage;
+		bool ForceRefresh = false;
+		if(m_ForceRefreshLanPage && NewPage == PAGE_LAN)
+		{
+			ForceRefresh = true;
+			m_ForceRefreshLanPage = false;
+		}
+		if(OldPage != NewPage || ForceRefresh)
+		{
+			RefreshBrowserTab(ForceRefresh);
+		}
+	}
+}
+
+void CMenus::RefreshBrowserTab(bool Force)
+{
+	if(g_Config.m_UiPage == PAGE_INTERNET)
+	{
+		if(Force || ServerBrowser()->GetCurrentType() != IServerBrowser::TYPE_INTERNET)
+		{
+			if(Force || ServerBrowser()->GetCurrentType() == IServerBrowser::TYPE_LAN)
+			{
+				Client()->RequestDDNetInfo();
+			}
+			ServerBrowser()->Refresh(IServerBrowser::TYPE_INTERNET);
+			UpdateCommunityCache(true);
+		}
+	}
+	else if(g_Config.m_UiPage == PAGE_LAN)
+	{
+		if(Force || ServerBrowser()->GetCurrentType() != IServerBrowser::TYPE_LAN)
+		{
+			ServerBrowser()->Refresh(IServerBrowser::TYPE_LAN);
+			UpdateCommunityCache(true);
+		}
+	}
+	else if(g_Config.m_UiPage == PAGE_FAVORITES)
+	{
+		if(Force || ServerBrowser()->GetCurrentType() != IServerBrowser::TYPE_FAVORITES)
+		{
+			if(Force || ServerBrowser()->GetCurrentType() == IServerBrowser::TYPE_LAN)
+			{
+				Client()->RequestDDNetInfo();
+			}
+			ServerBrowser()->Refresh(IServerBrowser::TYPE_FAVORITES);
+			UpdateCommunityCache(true);
+		}
+	}
+	else if(g_Config.m_UiPage >= PAGE_FAVORITE_COMMUNITY_1 && g_Config.m_UiPage <= PAGE_FAVORITE_COMMUNITY_5)
+	{
+		const int BrowserType = g_Config.m_UiPage - PAGE_FAVORITE_COMMUNITY_1 + IServerBrowser::TYPE_FAVORITE_COMMUNITY_1;
+		if(Force || ServerBrowser()->GetCurrentType() != BrowserType)
+		{
+			if(Force || ServerBrowser()->GetCurrentType() == IServerBrowser::TYPE_LAN)
+			{
+				Client()->RequestDDNetInfo();
+			}
+			ServerBrowser()->Refresh(BrowserType);
+			UpdateCommunityCache(true);
+		}
+	}
+}
+
+void CMenus::ForceRefreshLanPage()
+{
+	m_ForceRefreshLanPage = true;
+}
+
+void CMenus::SetShowStart(bool ShowStart)
+{
+	m_ShowStart = ShowStart;
+}
+
+void CMenus::ShowQuitPopup()
+{
+	m_Popup = POPUP_QUIT;
+}
+
+void CMenus::JoinTutorial()
+{
+	m_JoinTutorial.m_Queued = true;
+	m_JoinTutorial.m_Status = CJoinTutorial::EStatus::REFRESHING;
+	m_JoinTutorial.m_TryRefresh = false;
+	m_JoinTutorial.m_TriedRefresh = false;
+	m_JoinTutorial.m_LocalServerState = CJoinTutorial::ELocalServerState::NOT_TRIED;
+	m_JoinTutorial.m_StateChange = time_get_nanoseconds();
+}

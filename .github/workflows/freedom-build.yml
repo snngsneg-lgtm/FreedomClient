@@ -1,0 +1,79 @@
+name: Freedom Client build
+
+# Builds the client (and the server) for Windows, Linux and macOS in Release and uploads the
+# packages as artifacts. Lighter than the upstream DDNet workflow: no debug builds, no tests,
+# warnings are not errors.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: windows
+          os: windows-latest
+          cmake-args: -A x64 -DEXCEPTION_HANDLING=ON -DVULKAN=ON
+          package-file: "*-win64.zip"
+        - name: linux
+          os: ubuntu-latest
+          cmake-args: -G Ninja
+          package-file: "*-linux_x86_64.tar.xz"
+        - name: macos
+          os: macos-latest
+          cmake-args: -G Ninja
+          package-file: "*-macos.dmg"
+
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Prepare Linux
+      if: matrix.name == 'linux'
+      run: |
+        sudo apt-get update -y
+        sudo apt-get install -y cmake ninja-build pkg-config libavcodec-dev libavformat-dev libavutil-dev libfreetype6-dev libglew-dev libnotify-dev libpng-dev libsdl2-dev libsqlite3-dev libswresample-dev libswscale-dev libx264-dev libcurl4-openssl-dev libssl-dev
+
+    - name: Prepare macOS
+      if: matrix.name == 'macos'
+      run: |
+        brew update
+        brew install ffmpeg molten-vk ninja pkg-config sdl2
+        brew upgrade freetype
+        pip3 install --break-system-packages dmgbuild pyobjc-framework-Quartz
+        echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> $GITHUB_PATH
+
+    - name: Install Vulkan SDK
+      uses: humbletim/install-vulkan-sdk@v1.2
+      with:
+        version: 1.3.296.0
+        cache: true
+
+    - name: Build
+      run: |
+        mkdir release
+        cd release
+        cmake ${{ matrix.cmake-args }} -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=. ..
+        cmake --build . --config Release --parallel
+
+    - name: Package
+      run: |
+        cd release
+        cmake --build . --config Release --target package_default
+        mkdir artifacts
+        mv ${{ matrix.package-file }} artifacts
+
+    - name: Upload
+      uses: actions/upload-artifact@v6
+      with:
+        name: FreedomClient-${{ matrix.name }}
+        path: release/artifacts
+        if-no-files-found: error
