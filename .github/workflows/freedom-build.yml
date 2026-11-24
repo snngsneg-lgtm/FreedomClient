@@ -40,7 +40,7 @@ jobs:
       if: matrix.name == 'linux'
       run: |
         sudo apt-get update -y
-        sudo apt-get install -y cmake ninja-build pkg-config libavcodec-dev libavformat-dev libavutil-dev libfreetype6-dev libglew-dev libnotify-dev libpng-dev libsdl2-dev libsqlite3-dev libswresample-dev libswscale-dev libx264-dev libcurl4-openssl-dev libssl-dev
+        sudo apt-get install -y cmake ninja-build pkg-config libavcodec-dev libavformat-dev libavutil-dev libfreetype6-dev libnotify-dev libpng-dev libsdl2-dev libsqlite3-dev libswresample-dev libswscale-dev libx264-dev libcurl4-openssl-dev libssl-dev
 
     - name: Prepare macOS
       if: matrix.name == 'macos'
