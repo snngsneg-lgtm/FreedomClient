@@ -26,7 +26,7 @@ jobs:
           package-file: "*-win64.zip"
         - name: linux
           os: ubuntu-22.04 # old glibc and libraries: runs on more distributions (like official DDNet)
-          cmake-args: -G Ninja
+          cmake-args: -G Ninja -DVIDEORECORDER=OFF # no ffmpeg: its versions differ between distributions
           package-file: "*-linux_x86_64.tar.xz"
         - name: macos
           os: macos-latest
