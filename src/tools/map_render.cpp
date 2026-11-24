@@ -215,6 +215,19 @@ namespace MapRenderer
 			return m_DummyEntities;
 		}
 
+		// no rounded freeze/teleporter variants in the map renderer
+		unsigned char GetFreezeTileVariant(unsigned char TileIndex, unsigned char CornerMask) override
+		{
+			(void)CornerMask;
+			return TileIndex;
+		}
+		unsigned char GetTeleTileVariant(unsigned char TileIndex, unsigned char CornerMask) override
+		{
+			(void)CornerMask;
+			return TileIndex;
+		}
+		IGraphics::CTextureHandle GetTeleEntities() override { return m_DummyEntities; }
+
 		IGraphics::CTextureHandle GetSpeedupArrow() override { return m_DummySpeedupArrow; }
 		IGraphics::CTextureHandle GetTuneColors() override { return m_DummyTuneColors; }
 		IGraphics::CTextureHandle GetOverlayBottom() override { return m_DummyOverlayBottom; }
