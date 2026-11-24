@@ -25,7 +25,7 @@ jobs:
           cmake-args: -A x64 -DEXCEPTION_HANDLING=ON -DVULKAN=ON
           package-file: "*-win64.zip"
         - name: linux
-          os: ubuntu-latest
+          os: ubuntu-22.04 # old glibc and libraries: runs on more distributions (like official DDNet)
           cmake-args: -G Ninja
           package-file: "*-linux_x86_64.tar.xz"
         - name: macos
