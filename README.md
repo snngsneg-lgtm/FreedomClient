@@ -8,4 +8,4 @@ Allowed on every server in DDNet.
 [Discord](https://discord.gg/6Sk7sZyzvE)
 [Website](https://freedom.teeworlds.xyz)
 
-Currently site isnt working right now.
+We are fixing our client site.
