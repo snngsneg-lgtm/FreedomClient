@@ -1461,18 +1461,23 @@ void CMenus::RenderFreedomMusicPlayerSettings(CUIRect &View, float LineSize)
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcMusicPlayerShowLyrics, FreedomText("Показывать текст песни", "Show lyrics"), &g_Config.m_BcMusicPlayerShowLyrics, &Row, LineSize);
 	if(g_Config.m_BcMusicPlayerShowLyrics)
 	{
-		// Spicy Lyrics (word-synced lyrics), needs an own API key; LRCLIB is used when it has nothing
-		View.HSplitTop(20.0f, &Label, &View);
-		Ui()->DoLabel(&Label, FreedomText("Ключ Spicy Lyrics (пусто: только LRCLIB):", "Spicy Lyrics key (empty: LRCLIB only):"), 12.0f, TEXTALIGN_ML);
+		// Spicy Lyrics (word-synced lyrics) with the built-in key; LRCLIB is used when it has nothing
 		View.HSplitTop(LineSize, &Row, &View);
-		Row.VSplitRight(110.0f, &Row, &Button);
-		Row.VSplitRight(5.0f, &Row, nullptr);
-		static CLineInput s_SpicyKey(g_Config.m_FcSpicyLyricsKey, sizeof(g_Config.m_FcSpicyLyricsKey));
-		s_SpicyKey.SetHidden(true);
-		Ui()->DoEditBox(&s_SpicyKey, &Row, 12.0f);
-		static CButtonContainer s_SpicyKeyButton;
-		if(DoButton_Menu(&s_SpicyKeyButton, FreedomText("Получить ключ", "Get a key"), 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f))
-			Client()->ViewLink("https://developers.spicylyrics.org/docs");
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcSpicyLyrics, FreedomText("Тексты из Spicy Lyrics (по словам)", "Lyrics from Spicy Lyrics (word by word)"), &g_Config.m_FcSpicyLyrics, &Row, LineSize);
+		if(g_Config.m_FcSpicyLyrics)
+		{
+			View.HSplitTop(20.0f, &Label, &View);
+			Ui()->DoLabel(&Label, FreedomText("Свой ключ (необязательно, пусто: встроенный):", "Own key (optional, empty: built-in):"), 12.0f, TEXTALIGN_ML);
+			View.HSplitTop(LineSize, &Row, &View);
+			Row.VSplitRight(110.0f, &Row, &Button);
+			Row.VSplitRight(5.0f, &Row, nullptr);
+			static CLineInput s_SpicyKey(g_Config.m_FcSpicyLyricsKey, sizeof(g_Config.m_FcSpicyLyricsKey));
+			s_SpicyKey.SetHidden(true);
+			Ui()->DoEditBox(&s_SpicyKey, &Row, 12.0f);
+			static CButtonContainer s_SpicyKeyButton;
+			if(DoButton_Menu(&s_SpicyKeyButton, FreedomText("Получить ключ", "Get a key"), 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f))
+				Client()->ViewLink("https://developers.spicylyrics.org/docs");
+		}
 	}
 	View.HSplitTop(LineSize, &Row, &View);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcMusicPlayerShowCurrentTime, FreedomText("Показывать время трека", "Show current time"), &g_Config.m_BcMusicPlayerShowCurrentTime, &Row, LineSize);

@@ -386,20 +386,24 @@ void CMusicPlayerLyrics::StartRequest(IHttp *pHttp, const char *pTitle, const ch
 	m_RequestDurationMs = DurationMs;
 	m_RequestKey = m_ActiveKey;
 	m_DisplayState = EDisplayState::Loading;
-	if(g_Config.m_FcSpicyLyricsKey[0] != '\0')
+	if(g_Config.m_FcSpicyLyrics)
 		StartSpicySearch();
 	else
 		StartLrclibRequest();
 }
 
-// Freedom: Spicy Lyrics (https://developers.spicylyrics.org), needs the user's own API key
+// Freedom: Spicy Lyrics (https://developers.spicylyrics.org). The built-in key is Freedom Client's
+// publishable key: public by design (client access for native clients, a limit per player on top of
+// the application's). A key of your own in fc_spicy_lyrics_key is used instead.
+static constexpr const char *FREEDOM_SPICY_LYRICS_KEY = "sl_pk_L9-GXrmRPObkwniGf_pBAf9pcJIfQas67uPHRXCr5c0";
+
 static void SpicyRequestSetup(IHttpRequest *pRequest)
 {
 	pRequest->Timeout(CTimeout{10000, 0, 500, 10});
 	pRequest->LogProgress(HTTPLOG::FAILURE);
 	pRequest->FailOnErrorStatus(false);
 	char aAuthorization[sizeof(g_Config.m_FcSpicyLyricsKey) + 16];
-	str_format(aAuthorization, sizeof(aAuthorization), "Bearer %s", g_Config.m_FcSpicyLyricsKey);
+	str_format(aAuthorization, sizeof(aAuthorization), "Bearer %s", g_Config.m_FcSpicyLyricsKey[0] != '\0' ? g_Config.m_FcSpicyLyricsKey : FREEDOM_SPICY_LYRICS_KEY);
 	pRequest->HeaderString("Authorization", aAuthorization);
 }
 
