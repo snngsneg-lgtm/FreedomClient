@@ -898,6 +898,9 @@ void CMenus::RenderServerInfoMotd(CUIRect Motd)
 	s_ScrollRegion.End();
 }
 
+// Freedom: the map preview button next to "Call vote"
+static bool gs_ShowVoteMapPreview = false;
+
 bool CMenus::RenderServerControlServer(CUIRect MainView, bool UpdateScroll)
 {
 	CUIRect List = MainView;
@@ -920,16 +923,22 @@ bool CMenus::RenderServerControlServer(CUIRect MainView, bool UpdateScroll)
 	s_ListBox.DoStart(19.0f, TotalShown, 1, 3, Selected, &List);
 
 	i = 0;
+	const CVoteOptionClient *pHoveredOption = nullptr;
+	const CVoteOptionClient *pSelectedOption = nullptr;
 	for(const CVoteOptionClient *pOption = GameClient()->m_Voting.FirstOption(); pOption; pOption = pOption->m_pNext, i++)
 	{
 		if(!m_FilterInput.IsEmpty() && !str_utf8_find_nocase(pOption->m_aDescription, m_FilterInput.GetString()))
 			continue;
 		aIndices[NumVoteOptions] = i;
 		NumVoteOptions++;
+		if(i == m_CallvoteSelectedOption)
+			pSelectedOption = pOption;
 
 		const CListboxItem Item = s_ListBox.DoNextItem(pOption);
 		if(!Item.m_Visible)
 			continue;
+		if(Ui()->MouseHovered(&Item.m_Rect))
+			pHoveredOption = pOption;
 
 		CUIRect Label;
 		Item.m_Rect.VMargin(2.0f, &Label);
@@ -937,6 +946,49 @@ bool CMenus::RenderServerControlServer(CUIRect MainView, bool UpdateScroll)
 	}
 
 	Selected = s_ListBox.DoEnd();
+
+	// Freedom: the preview of the map under the mouse (else of the selected one), on the right
+	char aPreviewMap[64];
+	const CVoteOptionClient *pPreviewOption = pHoveredOption != nullptr ? pHoveredOption : pSelectedOption;
+	if(gs_ShowVoteMapPreview && pPreviewOption != nullptr && CMapPreviews::MapNameFromVote(pPreviewOption->m_aDescription, aPreviewMap, sizeof(aPreviewMap)))
+	{
+		const CMapPreviews::SPreview *pPreview = GameClient()->m_MapPreviews.Get(aPreviewMap);
+		const bool Russian = str_find_nocase(g_Config.m_ClLanguagefile, "russian") != nullptr;
+		CUIRect Panel, Title, Picture;
+		const float PanelWidth = std::min(List.w * 0.42f, 380.0f);
+		Panel.w = PanelWidth;
+		Panel.h = pPreview->m_State == CMapPreviews::STATE_READY ? PanelWidth * 0.62f + 30.0f : 52.0f;
+		Panel.x = List.x + List.w - PanelWidth - 26.0f; // left of the scrollbar
+		Panel.y = List.y + 8.0f;
+		Panel.Draw(ColorRGBA(0.04f, 0.04f, 0.06f, 0.92f), IGraphics::CORNER_ALL, 8.0f);
+		Panel.Margin(8.0f, &Panel);
+		Panel.HSplitTop(18.0f, &Title, &Picture);
+		Ui()->DoLabel(&Title, aPreviewMap, 14.0f, TEXTALIGN_ML, {.m_MaxWidth = Title.w});
+		Picture.HSplitTop(4.0f, nullptr, &Picture);
+		if(pPreview->m_State == CMapPreviews::STATE_READY && pPreview->m_Width > 0 && pPreview->m_Height > 0)
+		{
+			// fit, keep the proportions
+			const float Scale = std::min(Picture.w / pPreview->m_Width, Picture.h / pPreview->m_Height);
+			const float w = pPreview->m_Width * Scale, h = pPreview->m_Height * Scale;
+			Picture.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.35f), IGraphics::CORNER_ALL, 4.0f);
+			Graphics()->WrapClamp();
+			Graphics()->TextureSet(pPreview->m_Texture);
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			const IGraphics::CQuadItem Quad(Picture.x + (Picture.w - w) / 2.0f, Picture.y + (Picture.h - h) / 2.0f, w, h);
+			Graphics()->QuadsDrawTL(&Quad, 1);
+			Graphics()->QuadsEnd();
+			Graphics()->WrapNormal();
+		}
+		else
+		{
+			TextRender()->TextColor(1.0f, 1.0f, 1.0f, 0.55f);
+			const char *pText = pPreview->m_State == CMapPreviews::STATE_LOADING ? (Russian ? "Загрузка..." : "Loading...") :
+												  (Russian ? "Нет превью: этой карты нет ни у тебя, ни в архиве карт" : "No preview: this map is neither on your disk nor in the map archive");
+			Ui()->DoLabel(&Picture, pText, 11.0f, TEXTALIGN_ML, {.m_MaxWidth = Picture.w});
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+	}
 	if(UpdateScroll)
 		s_ListBox.ScrollToSelected();
 	m_CallvoteSelectedOption = Selected != -1 ? aIndices[Selected] : -1;
@@ -1112,6 +1164,19 @@ void CMenus::RenderServerControl(CUIRect MainView)
 		m_CallvoteReasonInput.SelectAll();
 	}
 	Ui()->DoEditBox(&m_CallvoteReasonInput, &Reason, 14.0f);
+
+	// Freedom: map preview on/off (the selected map, or the one under the mouse)
+	if(s_ControlPage == EServerControlTab::SETTINGS)
+	{
+		CUIRect PreviewButton;
+		Bottom.VSplitLeft(10.0f, nullptr, &Bottom);
+		Bottom.VSplitLeft(160.0f, &PreviewButton, &Bottom);
+		const bool Russian = str_find_nocase(g_Config.m_ClLanguagefile, "russian") != nullptr;
+		static CButtonContainer s_MapPreviewButton;
+		if(DoButton_Menu(&s_MapPreviewButton, Russian ? "Превью карты" : "Map preview", gs_ShowVoteMapPreview, &PreviewButton))
+			gs_ShowVoteMapPreview = !gs_ShowVoteMapPreview;
+		GameClient()->m_Tooltips.DoToolTip(&s_MapPreviewButton, &PreviewButton, Russian ? "Показать карту, выбранную в списке (или под мышкой)" : "Show the map selected in the list (or under the mouse)");
+	}
 
 	// vote option loading indicator
 	if(s_ControlPage == EServerControlTab::SETTINGS && GameClient()->m_Voting.IsReceivingOptions())

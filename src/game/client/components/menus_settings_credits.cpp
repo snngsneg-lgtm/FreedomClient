@@ -57,20 +57,25 @@ struct SFreedomColumn
 	CScrollRegion m_ScrollRegion;
 	std::vector<CUIRect> m_vCards;
 	float m_LastContentY = 0.0f;
+	SFreedomColumn *m_pScrollOwner = nullptr; // the column whose scroll region holds this one
 };
 
-CUIRect BeginFreedomColumn(SFreedomColumn &Column, CUIRect View)
+// Freedom: both columns in one scroll region: the whole page scrolls at once, not each column
+void BeginFreedomColumns(SFreedomColumn &Left, SFreedomColumn &Right, CUIRect View, CUIRect *pLeft, CUIRect *pRight)
 {
 	CScrollRegionParams Params;
 	Params.m_ScrollUnit = 60.0f;
 	Params.m_ScrollbarMargin = 5.0f;
-	Column.m_ScrollRegion.Begin(&View, &Params);
+	Left.m_ScrollRegion.Begin(&View, &Params);
+	Right.m_pScrollOwner = &Left;
 	// Cards were recorded last frame; move them by the scroll delta since then
-	DrawSettingsCards(Column.m_vCards, View.y, Column.m_LastContentY);
-	Column.m_LastContentY = View.y;
-	View.VMargin(10.0f, &View);
+	DrawSettingsCards(Left.m_vCards, View.y, Left.m_LastContentY);
+	DrawSettingsCards(Right.m_vCards, View.y, Left.m_LastContentY);
+	Left.m_LastContentY = View.y;
 	View.HSplitTop(10.0f, nullptr, &View);
-	return View;
+	View.VSplitMid(pLeft, pRight, 20.0f);
+	pLeft->VMargin(10.0f, pLeft);
+	pRight->VMargin(10.0f, pRight);
 }
 
 void EndFreedomSection(SFreedomColumn &Column, CUIRect &View, float StartY)
@@ -79,7 +84,7 @@ void EndFreedomSection(SFreedomColumn &Column, CUIRect &View, float StartY)
 	Column.m_vCards.push_back(Card);
 	CUIRect Extent = Card;
 	Extent.h += 12.0f;
-	Column.m_ScrollRegion.AddRect(Extent);
+	(Column.m_pScrollOwner ? Column.m_pScrollOwner : &Column)->m_ScrollRegion.AddRect(Extent);
 	View.HSplitTop(20.0f, nullptr, &View);
 }
 }
@@ -581,11 +586,13 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		}
 	}
 
-	MainView.VSplitMid(&LeftColumn, &RightColumn, 20.0f);
 	const float LineSize = 24.0f;
+	CUIRect Left, Right;
+	BeginFreedomColumns(s_LeftColumn, s_RightColumn, MainView, &Left, &Right);
+	(void)LeftColumn;
+	(void)RightColumn;
 
 	// ---------------- Left column ----------------
-	CUIRect Left = BeginFreedomColumn(s_LeftColumn, LeftColumn);
 
 	// Aspect ratio
 	{
@@ -1047,10 +1054,8 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		}
 		EndFreedomSection(s_LeftColumn, Left, StartY);
 	}
-	s_LeftColumn.m_ScrollRegion.End();
 
 	// ---------------- Right column ----------------
-	CUIRect Right = BeginFreedomColumn(s_RightColumn, RightColumn);
 
 	// Menu look
 	{
@@ -1161,7 +1166,26 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		}
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
-	s_RightColumn.m_ScrollRegion.End();
+
+	// Weapon drawing animation
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Анимация оружия", "Weapon Animation"), 20.0f, TEXTALIGN_ML);
+		Right.HSplitTop(LineSize, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcWeaponDrawAnim, FreedomText("Доставание оружия при смене", "Draw the weapon when switching"), &g_Config.m_FcWeaponDrawAnim, &Row, LineSize);
+		if(g_Config.m_FcWeaponDrawAnim)
+		{
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcWeaponDrawAnimTime, &g_Config.m_FcWeaponDrawAnimTime, &Row, FreedomText("Длительность", "Duration"), 50, 600, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" мс", "ms"));
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcWeaponDrawAnimAngle, &g_Config.m_FcWeaponDrawAnimAngle, &Row, FreedomText("Начальный угол", "Start angle"), -180, 180, &CUi::ms_LinearScrollbarScale, 0, "°");
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcWeaponDrawAnimSize, &g_Config.m_FcWeaponDrawAnimSize, &Row, FreedomText("Начальный размер", "Start size"), 0, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
+		}
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
+	s_LeftColumn.m_ScrollRegion.End(); // the one scroll region of both columns
 }
 
 /*****************
@@ -1171,11 +1195,13 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 {
 	static SFreedomColumn s_LeftColumn, s_RightColumn;
 	CUIRect LeftColumn, RightColumn, Label, Row, Button;
-	MainView.VSplitMid(&LeftColumn, &RightColumn, 20.0f);
 	const float LineSize = 24.0f;
+	CUIRect Left, Right;
+	BeginFreedomColumns(s_LeftColumn, s_RightColumn, MainView, &Left, &Right);
+	(void)LeftColumn;
+	(void)RightColumn;
 
 	// ---------------- Left column ----------------
-	CUIRect Left = BeginFreedomColumn(s_LeftColumn, LeftColumn);
 
 	// Twitch chat
 	{
@@ -1220,12 +1246,16 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 		Left.HSplitTop(28.0f, &Label, &Left);
 		Ui()->DoLabel(&Label, FreedomText("Команда", "Team"), 20.0f, TEXTALIGN_ML);
 		Left.HSplitTop(LineSize, &Row, &Left);
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcAutoTeamLock, FreedomText("Автолок после захода в тиму", "Lock team automatically after joining"), &g_Config.m_BcAutoTeamLock, &Row, LineSize);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcAutoTeamLock, FreedomText("Автолок после захода в тиму (через N сек)", "Lock team automatically after joining"), &g_Config.m_BcAutoTeamLock, &Row, LineSize);
 		if(g_Config.m_BcAutoTeamLock)
 		{
 			Left.HSplitTop(LineSize, &Row, &Left);
 			Ui()->DoScrollbarOption(&g_Config.m_BcAutoTeamLockDelay, &g_Config.m_BcAutoTeamLockDelay, &Row, FreedomText("Задержка (КД)", "Lock delay"), 0, 30, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
 		}
+		Left.HSplitTop(LineSize, &Row, &Left);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcAutoLockStart, FreedomText("Автолок при старте", "Lock team when the race starts"), &g_Config.m_FcAutoLockStart, &Row, LineSize);
+		Left.HSplitTop(LineSize, &Row, &Left);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcAutoLockKill, FreedomText("Автолок перед ресетом (килл ждёт лока)", "Lock team before a reset (the kill waits)"), &g_Config.m_FcAutoLockKill, &Row, LineSize);
 		EndFreedomSection(s_LeftColumn, Left, StartY);
 	}
 
@@ -1237,10 +1267,25 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 		RenderFreedomFinishPredictionSettings(Left, LineSize);
 		EndFreedomSection(s_LeftColumn, Left, StartY);
 	}
-	s_LeftColumn.m_ScrollRegion.End();
 
 	// ---------------- Right column ----------------
-	CUIRect Right = BeginFreedomColumn(s_RightColumn, RightColumn);
+
+	// Kill hold: the kill key resets as usual, held for a while it sends /kill (past the kill protection)
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Килл", "Kill"), 20.0f, TEXTALIGN_ML);
+		Right.HSplitTop(LineSize, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcKillHold, FreedomText("Удержание бинда килла: /kill", "Hold the kill bind: /kill"), &g_Config.m_FcKillHold, &Row, LineSize);
+		if(g_Config.m_FcKillHold)
+		{
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcKillHoldTime, &g_Config.m_FcKillHoldTime, &Row, FreedomText("Держать", "Hold"), 1, 30, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
+		}
+		Right.HSplitTop(18.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Работает с любой клавишей, на которой стоит kill", "Works with any key bound to kill"), 11.0f, TEXTALIGN_ML);
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
 
 	// Snap Tap (BestClient)
 	{
@@ -1282,7 +1327,48 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 		}
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
-	s_RightColumn.m_ScrollRegion.End();
+	// Spectator zoom: its own zoom while spectating, the game zoom comes back when you leave
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Зум наблюдателя", "Spectator Zoom"), 20.0f, TEXTALIGN_ML);
+		Right.HSplitTop(24.0f, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcSpecZoom, FreedomText("Свой зум в режиме наблюдателя", "Own zoom while spectating"), &g_Config.m_FcSpecZoom, &Row, 24.0f);
+		if(g_Config.m_FcSpecZoom)
+		{
+			Right.HSplitTop(24.0f, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcSpecZoomLevel, &g_Config.m_FcSpecZoomLevel, &Row, FreedomText("Зум (меньше: видно больше карты)", "Zoom (lower: more of the map)"), 0, 20);
+		}
+
+		// own view: a square in a corner with your own tee while spectating
+		Right.HSplitTop(24.0f, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcSpecSelfView, FreedomText("Окно с обзором на себя", "Window with a view of yourself"), &g_Config.m_FcSpecSelfView, &Row, 24.0f);
+		if(g_Config.m_FcSpecSelfView)
+		{
+			Right.HSplitTop(24.0f, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcSpecSelfViewSize, &g_Config.m_FcSpecSelfViewSize, &Row, FreedomText("Размер окна", "Window size"), 15, 50, &CUi::ms_LinearScrollbarScale, 0, "%");
+			Right.HSplitTop(24.0f, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcSpecSelfViewZoom, &g_Config.m_FcSpecSelfViewZoom, &Row, FreedomText("Обзор (больше: видно больше)", "View (higher: more around)"), 40, 250, &CUi::ms_LinearScrollbarScale, 0, "%");
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			Right.HSplitTop(22.0f, &Row, &Right);
+			static CButtonContainer s_aCornerButtons[4];
+			const char *apCorners[] = {FreedomText("Слева сверху", "Top left"), FreedomText("Справа сверху", "Top right"), FreedomText("Слева снизу", "Bottom left"), FreedomText("Справа снизу", "Bottom right")};
+			const float CornerW = (Row.w - 3 * 4.0f) / 4.0f;
+			for(int i = 0; i < 4; ++i)
+			{
+				CUIRect CornerButton;
+				Row.VSplitLeft(CornerW, &CornerButton, &Row);
+				Row.VSplitLeft(4.0f, nullptr, &Row);
+				if(DoButton_Menu(&s_aCornerButtons[i], apCorners[i], g_Config.m_FcSpecSelfViewCorner == i, &CornerButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+					g_Config.m_FcSpecSelfViewCorner = i;
+			}
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			Right.HSplitTop(24.0f, &Row, &Right);
+			DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcSpecSelfViewShowAll, FreedomText("Видеть игроков рядом с собой (/showall)", "See players near you (/showall)"), &g_Config.m_FcSpecSelfViewShowAll, &Row, 24.0f);
+		}
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
+	s_LeftColumn.m_ScrollRegion.End(); // the one scroll region of both columns
 }
 
 // Filled in by the next porting steps
@@ -1373,6 +1459,21 @@ void CMenus::RenderFreedomMusicPlayerSettings(CUIRect &View, float LineSize)
 	Ui()->DoScrollbarOption(&g_Config.m_BcMusicPlayerTextScale, &g_Config.m_BcMusicPlayerTextScale, &Row, FreedomText("Размер текста", "Text scale"), 70, 150, &CUi::ms_LinearScrollbarScale, 0, "%");
 	View.HSplitTop(LineSize, &Row, &View);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcMusicPlayerShowLyrics, FreedomText("Показывать текст песни", "Show lyrics"), &g_Config.m_BcMusicPlayerShowLyrics, &Row, LineSize);
+	if(g_Config.m_BcMusicPlayerShowLyrics)
+	{
+		// Spicy Lyrics (word-synced lyrics), needs an own API key; LRCLIB is used when it has nothing
+		View.HSplitTop(20.0f, &Label, &View);
+		Ui()->DoLabel(&Label, FreedomText("Ключ Spicy Lyrics (пусто: только LRCLIB):", "Spicy Lyrics key (empty: LRCLIB only):"), 12.0f, TEXTALIGN_ML);
+		View.HSplitTop(LineSize, &Row, &View);
+		Row.VSplitRight(110.0f, &Row, &Button);
+		Row.VSplitRight(5.0f, &Row, nullptr);
+		static CLineInput s_SpicyKey(g_Config.m_FcSpicyLyricsKey, sizeof(g_Config.m_FcSpicyLyricsKey));
+		s_SpicyKey.SetHidden(true);
+		Ui()->DoEditBox(&s_SpicyKey, &Row, 12.0f);
+		static CButtonContainer s_SpicyKeyButton;
+		if(DoButton_Menu(&s_SpicyKeyButton, FreedomText("Получить ключ", "Get a key"), 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f))
+			Client()->ViewLink("https://developers.spicylyrics.org/docs");
+	}
 	View.HSplitTop(LineSize, &Row, &View);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcMusicPlayerShowCurrentTime, FreedomText("Показывать время трека", "Show current time"), &g_Config.m_BcMusicPlayerShowCurrentTime, &Row, LineSize);
 }

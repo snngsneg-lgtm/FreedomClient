@@ -141,7 +141,9 @@ bool CBinds::OnInput(const IInput::CEvent &Event)
 						m_MouseOnAction = true;
 					}
 				}
+				m_ExecutingKey = Event.m_Key; // Freedom: the kill hold needs to know the key of the kill bind
 				Console()->ExecuteLineStroked(1, pBind, IConsole::CLIENT_ID_UNSPECIFIED);
+				m_ExecutingKey = -1;
 				m_vActiveBinds.emplace_back(Event.m_Key, Mask);
 			};
 

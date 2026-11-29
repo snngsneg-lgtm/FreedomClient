@@ -40,6 +40,8 @@ public:
 	// bestclient: render the map design (no entities) of the world rect [WorldMin, WorldMax]
 	// into the pixel rect (ViewportX, ViewportY, ViewportW, ViewportH) of the screen
 	void RenderFlatDesignTiles(vec2 WorldMin, vec2 WorldMax, int ViewportX, int ViewportY, int ViewportW, int ViewportH, float Alpha);
+	// Freedom: the layers like in the game (quads, entities) seen by a camera at Center with Zoom, clipped to the viewport rect (window pixels)
+	void RenderInViewport(vec2 Center, float Zoom, int ViewportX, int ViewportY, int ViewportW, int ViewportH);
 
 private:
 	CRenderLayerParams m_Params;

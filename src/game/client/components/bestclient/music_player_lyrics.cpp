@@ -7,6 +7,7 @@
 #include <base/time.h>
 
 #include <engine/http.h>
+#include <engine/shared/config.h>
 #include <engine/shared/json.h>
 #include <engine/textrender.h>
 
@@ -378,15 +379,229 @@ void CMusicPlayerLyrics::StartRequest(IHttp *pHttp, const char *pTitle, const ch
 	}
 
 	AbortRequest();
+	m_pRequestHttp = pHttp;
+	m_RequestTitle = pTitle ? pTitle : "";
+	m_RequestArtist = pArtist ? pArtist : "";
+	m_RequestAlbum = pAlbum ? pAlbum : "";
+	m_RequestDurationMs = DurationMs;
+	m_RequestKey = m_ActiveKey;
+	m_DisplayState = EDisplayState::Loading;
+	if(g_Config.m_FcSpicyLyricsKey[0] != '\0')
+		StartSpicySearch();
+	else
+		StartLrclibRequest();
+}
 
+// Freedom: Spicy Lyrics (https://developers.spicylyrics.org), needs the user's own API key
+static void SpicyRequestSetup(IHttpRequest *pRequest)
+{
+	pRequest->Timeout(CTimeout{10000, 0, 500, 10});
+	pRequest->LogProgress(HTTPLOG::FAILURE);
+	pRequest->FailOnErrorStatus(false);
+	char aAuthorization[sizeof(g_Config.m_FcSpicyLyricsKey) + 16];
+	str_format(aAuthorization, sizeof(aAuthorization), "Bearer %s", g_Config.m_FcSpicyLyricsKey);
+	pRequest->HeaderString("Authorization", aAuthorization);
+}
+
+void CMusicPlayerLyrics::StartSpicySearch()
+{
+	char aTitle[512];
+	char aArtist[512];
+	EscapeUrl(aTitle, m_RequestTitle.c_str());
+	EscapeUrl(aArtist, m_RequestArtist.c_str());
+	char aUrl[2048];
+	if(m_RequestDurationMs > 0)
+		str_format(aUrl, sizeof(aUrl), "https://api.spicylyrics.org/v1/tracks/search?title=%s&artist=%s&duration=%.3f", aTitle, aArtist, m_RequestDurationMs / 1000.0);
+	else
+		str_format(aUrl, sizeof(aUrl), "https://api.spicylyrics.org/v1/tracks/search?title=%s&artist=%s", aTitle, aArtist);
+	m_pRequest = HttpGet(aUrl);
+	SpicyRequestSetup(m_pRequest.get());
+	m_RequestStage = ERequestStage::SpicySearch;
+	m_pRequestHttp->Run(m_pRequest);
+}
+
+void CMusicPlayerLyrics::StartSpicyLyrics(const char *pTrackId)
+{
+	char aId[256];
+	EscapeUrl(aId, pTrackId);
+	char aUrl[512];
+	str_format(aUrl, sizeof(aUrl), "https://api.spicylyrics.org/v1/lyrics/%s", aId);
+	m_pRequest = HttpGet(aUrl);
+	SpicyRequestSetup(m_pRequest.get());
+	m_RequestStage = ERequestStage::SpicyLyrics;
+	m_pRequestHttp->Run(m_pRequest);
+}
+
+static float SpicyNumber(const json_value *pValue, float Default)
+{
+	if(pValue->type == json_double)
+		return (float)pValue->u.dbl;
+	if(pValue->type == json_integer)
+		return (float)pValue->u.integer;
+	return Default;
+}
+
+static std::string SpicyGroupText(const json_value *pGroup)
+{
+	std::string Text;
+	const json_value *pList = json_object_get(pGroup, "Syllables");
+	if(pList->type != json_array)
+		return Text;
+	bool Joined = true;
+	for(int i = 0; i < json_array_length(pList); ++i)
+	{
+		const json_value *pSyllable = json_array_get(pList, i);
+		if(!Joined && !Text.empty())
+			Text += ' ';
+		Text += JsonStringOrEmpty(json_object_get(pSyllable, "Text"));
+		const json_value *pPart = json_object_get(pSyllable, "IsPartOfWord");
+		Joined = pPart->type == json_boolean && pPart->u.boolean;
+	}
+	return Text;
+}
+
+static std::string SpicyPerson(const json_value *pValue)
+{
+	if(pValue->type == json_string)
+		return JsonStringOrEmpty(pValue);
+	std::string Name = JsonStringOrEmpty(json_object_get(pValue, "username"));
+	if(Name.empty())
+		Name = JsonStringOrEmpty(json_object_get(pValue, "name"));
+	return Name;
+}
+
+// the lines of a Spicy Lyrics answer ("Syllable": timed words, "Line": timed lines; "Static" has no times)
+static bool ParseSpicyLines(const json_value *pBody, std::vector<CMusicPlayerLyrics::SLine> &vOut)
+{
+	vOut.clear();
+	const char *pType = JsonStringOrEmpty(json_object_get(pBody, "Type"));
+	const json_value *pContent = json_object_get(pBody, "Content");
+	if(pContent->type != json_array)
+		return false;
+	const bool Syllables = str_comp(pType, "Syllable") == 0;
+	if(!Syllables && str_comp(pType, "Line") != 0)
+		return false;
+	for(int i = 0; i < json_array_length(pContent); ++i)
+	{
+		const json_value *pLine = json_array_get(pContent, i);
+		CMusicPlayerLyrics::SLine Line;
+		float Start = -1.0f;
+		if(Syllables)
+		{
+			const json_value *pLead = json_object_get(pLine, "Lead");
+			Line.m_Text = SpicyGroupText(pLead);
+			Start = SpicyNumber(json_object_get(pLead, "StartTime"), -1.0f);
+			if(Start < 0.0f)
+				Start = SpicyNumber(json_object_get(json_array_get(json_object_get(pLead, "Syllables"), 0), "StartTime"), -1.0f);
+			// background vocals in brackets
+			const json_value *pBackground = json_object_get(pLine, "Background");
+			if(pBackground->type == json_array)
+			{
+				for(int b = 0; b < json_array_length(pBackground); ++b)
+				{
+					const std::string Back = SpicyGroupText(json_array_get(pBackground, b));
+					if(!Back.empty())
+						Line.m_Text += " (" + Back + ")";
+				}
+			}
+		}
+		else
+		{
+			Line.m_Text = JsonStringOrEmpty(json_object_get(pLine, "Text"));
+			Start = SpicyNumber(json_object_get(pLine, "StartTime"), -1.0f);
+		}
+		if(Start < 0.0f || Line.m_Text.empty())
+			continue;
+		Line.m_StartMs = (int64_t)(Start * 1000.0f);
+		vOut.push_back(std::move(Line));
+	}
+	std::stable_sort(vOut.begin(), vOut.end(), [](const CMusicPlayerLyrics::SLine &a, const CMusicPlayerLyrics::SLine &b) { return a.m_StartMs < b.m_StartMs; });
+	return !vOut.empty();
+}
+
+// true when the Spicy Lyrics chain goes on or finished with lyrics; false sends the song to LRCLIB
+bool CMusicPlayerLyrics::ProcessSpicyResponse(const std::shared_ptr<IHttpRequest> &pFinished)
+{
+	if(pFinished->State() != EHttpState::DONE || pFinished->StatusCode() != 200)
+		return false;
+	json_value *pRoot = pFinished->ResultJson();
+	if(pRoot == nullptr)
+		return false;
+	bool Result = false;
+	const json_value *pBody = json_object_get(pRoot, "Body");
+	if(pBody->type != json_object)
+		pBody = pRoot;
+	if(m_RequestStage == ERequestStage::SpicySearch)
+	{
+		// the first result, only when it is surely this song
+		const json_value *pFirst = json_array_get(json_object_get(pBody, "results"), 0);
+		const char *pTier = JsonStringOrEmpty(json_object_get(pFirst, "tier"));
+		const char *pId = JsonStringOrEmpty(json_object_get(pFirst, "id"));
+		if(pId[0] != '\0' && (str_comp(pTier, "exact") == 0 || str_comp(pTier, "likely") == 0))
+		{
+			StartSpicyLyrics(pId);
+			Result = true;
+		}
+	}
+	else
+	{
+		SCacheEntry Entry;
+		if(ParseSpicyLines(pBody, Entry.m_vLines))
+		{
+			// attribution the API terms ask for: the provider, and the people behind a community sync
+			const char *pSource = JsonStringOrEmpty(json_object_get(pBody, "source"));
+			std::string Credit = "Lyrics: Spicy Lyrics";
+			if(str_comp(pSource, "apple_music") == 0)
+				Credit = "Lyrics: Apple Music (via Spicy Lyrics)";
+			else if(str_comp(pSource, "spotify") == 0)
+				Credit = "Lyrics: Spotify (via Spicy Lyrics)";
+			const json_value *pAttribution = json_object_get(pBody, "UploadAttribution");
+			const std::string Maker = SpicyPerson(json_object_get(pAttribution, "Maker"));
+			const std::string Uploader = SpicyPerson(json_object_get(pAttribution, "Uploader"));
+			if(!Maker.empty())
+				Credit += ", synced by " + Maker;
+			if(!Uploader.empty() && Uploader != Maker)
+				Credit += ", uploaded by " + Uploader;
+			SLine CreditLine;
+			CreditLine.m_Text = Credit;
+			if(Entry.m_vLines.front().m_StartMs >= 2000)
+			{
+				CreditLine.m_StartMs = 0;
+				Entry.m_vLines.insert(Entry.m_vLines.begin(), CreditLine);
+			}
+			else
+			{
+				CreditLine.m_StartMs = Entry.m_vLines.back().m_StartMs + 4000;
+				Entry.m_vLines.push_back(CreditLine);
+			}
+			Entry.m_State = EDisplayState::Ready;
+			const std::string FinishedKey = m_RequestKey;
+			m_RequestKey.clear();
+			if(!FinishedKey.empty())
+			{
+				if(m_Cache.size() >= LYRICS_CACHE_MAX)
+					m_Cache.clear();
+				m_Cache[FinishedKey] = Entry;
+			}
+			if(!FinishedKey.empty() && FinishedKey == m_ActiveKey)
+				ApplyCacheEntry(Entry);
+			Result = true;
+		}
+	}
+	json_value_free(pRoot);
+	return Result;
+}
+
+void CMusicPlayerLyrics::StartLrclibRequest()
+{
 	char aEscapedTitle[512];
 	char aEscapedArtist[512];
 	char aEscapedAlbum[512];
-	EscapeUrl(aEscapedTitle, pTitle ? pTitle : "");
-	EscapeUrl(aEscapedArtist, pArtist ? pArtist : "");
-	EscapeUrl(aEscapedAlbum, pAlbum ? pAlbum : "");
+	EscapeUrl(aEscapedTitle, m_RequestTitle.c_str());
+	EscapeUrl(aEscapedArtist, m_RequestArtist.c_str());
+	EscapeUrl(aEscapedAlbum, m_RequestAlbum.c_str());
 
-	const int DurationSec = (int)((std::max<int64_t>(0, DurationMs) + 500) / 1000);
+	const int DurationSec = (int)((std::max<int64_t>(0, m_RequestDurationMs) + 500) / 1000);
 	char aUrl[2048];
 	if(DurationSec >= 1 && DurationSec <= 3600)
 	{
@@ -406,9 +621,8 @@ void CMusicPlayerLyrics::StartRequest(IHttp *pHttp, const char *pTitle, const ch
 	m_pRequest->LogProgress(HTTPLOG::FAILURE);
 	m_pRequest->FailOnErrorStatus(false);
 	m_pRequest->HeaderString("Lrclib-Client", "BestClient/" BESTCLIENT_VERSION " (https://github.com/BestProjectTeam/BestClient)");
-	m_RequestKey = m_ActiveKey;
-	m_DisplayState = EDisplayState::Loading;
-	pHttp->Run(m_pRequest);
+	m_RequestStage = ERequestStage::Lrclib;
+	m_pRequestHttp->Run(m_pRequest);
 }
 
 void CMusicPlayerLyrics::ProcessRequest()
@@ -418,6 +632,13 @@ void CMusicPlayerLyrics::ProcessRequest()
 
 	std::shared_ptr<IHttpRequest> pFinished = m_pRequest;
 	m_pRequest.reset();
+	if(m_RequestStage != ERequestStage::Lrclib)
+	{
+		// Freedom: anything Spicy Lyrics does not have goes on to LRCLIB
+		if(!ProcessSpicyResponse(pFinished) && m_pRequestHttp != nullptr)
+			StartLrclibRequest();
+		return;
+	}
 	const std::string FinishedKey = m_RequestKey;
 	m_RequestKey.clear();
 	const bool ApplyToActive = !FinishedKey.empty() && FinishedKey == m_ActiveKey;

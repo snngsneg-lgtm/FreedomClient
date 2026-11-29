@@ -69,6 +69,7 @@ public:
 	};
 
 	bool m_MouseOnAction;
+	int m_ExecutingKey = -1; // Freedom: the key whose bind is running right now (first press only)
 
 	CBindsSpecial m_SpecialBinds;
 

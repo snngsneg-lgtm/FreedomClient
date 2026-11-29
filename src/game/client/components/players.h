@@ -39,6 +39,9 @@ class CPlayers : public CComponent
 	bool IsPlayerInfoAvailable(int ClientId) const;
 
 	int m_WeaponEmoteQuadContainerIndex;
+	// Freedom: drawing a weapon (fc_weapon_draw_anim): the weapon each player held and when it changed
+	int m_aDrawWeapon[MAX_CLIENTS];
+	float m_aDrawWeaponTime[MAX_CLIENTS];
 	int m_aWeaponSpriteMuzzleQuadContainerIndex[NUM_WEAPONS];
 
 	void CreateNinjaTeeRenderInfo();

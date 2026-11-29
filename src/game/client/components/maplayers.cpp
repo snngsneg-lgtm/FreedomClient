@@ -70,6 +70,34 @@ void CMapLayers::OnRender()
 	m_MapRenderer.Render(m_Params);
 }
 
+void CMapLayers::RenderInViewport(vec2 Center, float Zoom, int ViewportX, int ViewportY, int ViewportW, int ViewportH)
+{
+	if(ViewportW <= 0 || ViewportH <= 0 || Zoom <= 0.0f)
+		return;
+	CRenderLayerParams Params = m_Params; // the values of this frame (entities overlay, text, ...)
+	Params.m_Center = Center;
+	Params.m_Zoom = Zoom;
+	Params.m_FpsFogEnabled = false;
+	Params.m_FpsFogCullMapTiles = false;
+	Params.m_DebugRenderGroupClips = false;
+	Params.m_DebugRenderQuadClips = false;
+	Params.m_DebugRenderClusterClips = false;
+	Params.m_DebugRenderTileClips = false;
+	Params.m_OuterClip = true;
+	Params.m_aOuterClip[0] = ViewportX;
+	Params.m_aOuterClip[1] = ViewportY;
+	Params.m_aOuterClip[2] = ViewportW;
+	Params.m_aOuterClip[3] = ViewportH;
+
+	const CScreenRect PreviousScreen = Graphics()->GetScreen();
+	Graphics()->BlendNormal();
+	Graphics()->WrapNormal();
+	m_MapRenderer.Render(Params);
+	Graphics()->ClipDisable();
+	Graphics()->MapScreen(PreviousScreen);
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+}
+
 // bestclient: used by the minimap to draw the map design inside its rectangle
 void CMapLayers::RenderFlatDesignTiles(vec2 WorldMin, vec2 WorldMax, int ViewportX, int ViewportY, int ViewportW, int ViewportH, float Alpha)
 {

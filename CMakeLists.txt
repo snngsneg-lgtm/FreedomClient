@@ -2862,6 +2862,10 @@ if(CLIENT)
     components/flow.h
     components/freedomclient/custom_eyes.cpp
     components/freedomclient/custom_eyes.h
+    components/freedomclient/map_previews.cpp
+    components/freedomclient/map_previews.h
+    components/freedomclient/spec_self_view.cpp
+    components/freedomclient/spec_self_view.h
     components/freezebars.cpp
     components/freezebars.h
     components/ghost.cpp
@@ -3912,7 +3916,8 @@ function(regex_inverted VAR)
   set(${VAR} ${RESULT} PARENT_SCOPE)
 endfunction()
 
-set(CPACK_PACKAGE_NAME ${PROJECT_NAME})
+set(CPACK_PACKAGE_NAME FreedomClient)
+set(FREEDOM_PACKAGE_BASE FreedomClient1.0) # Freedom: the name of every package (zip, tar.xz, dmg, sources)
 set(CPACK_GENERATOR TGZ TXZ)
 set(CPACK_ARCHIVE_COMPONENT_INSTALL ON)
 if(TARGET_OS STREQUAL "mac")
@@ -3969,9 +3974,9 @@ if(TARGET_OS AND TARGET_BITS)
   endif()
 endif()
 
-set(CPACK_PACKAGE_FILE_NAME ${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CPACK_SYSTEM_NAME})
+set(CPACK_PACKAGE_FILE_NAME ${FREEDOM_PACKAGE_BASE}-${CPACK_SYSTEM_NAME})
 set(CPACK_ARCHIVE_PORTABLE_FILE_NAME ${CPACK_PACKAGE_FILE_NAME})
-set(CPACK_SOURCE_PACKAGE_FILE_NAME ${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-src)
+set(CPACK_SOURCE_PACKAGE_FILE_NAME ${FREEDOM_PACKAGE_BASE}-src)
 set(CPACK_SOURCE_FILES
   # tidy-alphabetical-start
   CMakeLists.txt
@@ -4218,13 +4223,13 @@ if(CLIENT AND DMGBUILD_FOUND)
       # tidy-alphabetical-end
     )
     set(DMGBUILD_COMMAND
-      COMMAND dmgbuild -s ${PROJECT_SOURCE_DIR}/other/dmgsettings.py -D client=${DMG_TMPDIR}/${CLIENT_EXECUTABLE}.app -D server=${DMG_TMPDIR}/${SERVER_EXECUTABLE}.app -D background=${PROJECT_SOURCE_DIR}/other/dmgbackground.png "${CPACK_PACKAGE_NAME} ${CPACK_PACKAGE_VERSION}" ${CPACK_PACKAGE_FILE_NAME}.dmg
+      COMMAND dmgbuild -s ${PROJECT_SOURCE_DIR}/other/dmgsettings.py -D client=${DMG_TMPDIR}/${CLIENT_EXECUTABLE}.app -D server=${DMG_TMPDIR}/${SERVER_EXECUTABLE}.app -D background=${PROJECT_SOURCE_DIR}/other/dmgbackground.png "${FREEDOM_PACKAGE_BASE}" ${CPACK_PACKAGE_FILE_NAME}.dmg
     )
   else()
     set(DMG_SERVER_COMMANDS)
     set(DMG_SERVER_DEPENDS other/dmgbackground_single.png)
     set(DMGBUILD_COMMAND
-      COMMAND dmgbuild -s ${PROJECT_SOURCE_DIR}/other/dmgsettings.py -D client=${DMG_TMPDIR}/${CLIENT_EXECUTABLE}.app -D background=${PROJECT_SOURCE_DIR}/other/dmgbackground_single.png "${CPACK_PACKAGE_NAME} ${CPACK_PACKAGE_VERSION}" ${CPACK_PACKAGE_FILE_NAME}.dmg
+      COMMAND dmgbuild -s ${PROJECT_SOURCE_DIR}/other/dmgsettings.py -D client=${DMG_TMPDIR}/${CLIENT_EXECUTABLE}.app -D background=${PROJECT_SOURCE_DIR}/other/dmgbackground_single.png "${FREEDOM_PACKAGE_BASE}" ${CPACK_PACKAGE_FILE_NAME}.dmg
     )
   endif()
 

@@ -888,6 +888,36 @@ void CPlayers::RenderPlayer(
 				Player.m_Weapon = WEAPON_GUN;
 			}
 
+			// Freedom: drawing a weapon (fc_weapon_draw_anim). When the weapon changes it comes out of the
+			// body to its place, growing with a little spring; the hand and the muzzle go with it.
+			float DrawProgress = 1.0f;
+			if(ClientId >= 0 && ClientId < MAX_CLIENTS)
+			{
+				const float Now = Client()->LocalTime();
+				if(m_aDrawWeapon[ClientId] != Player.m_Weapon)
+				{
+					m_aDrawWeaponTime[ClientId] = m_aDrawWeapon[ClientId] == -1 ? -100.0f : Now; // not when the player appears
+					m_aDrawWeapon[ClientId] = Player.m_Weapon;
+				}
+				if(g_Config.m_FcWeaponDrawAnim)
+					DrawProgress = std::clamp((Now - m_aDrawWeaponTime[ClientId]) / (std::max(g_Config.m_FcWeaponDrawAnimTime, 1) / 1000.0f), 0.0f, 1.0f);
+			}
+			const float DrawSlide = 1.0f - (1.0f - DrawProgress) * (1.0f - DrawProgress) * (1.0f - DrawProgress); // ease out
+			const float DrawBack = 1.0f + 2.70158f * std::pow(DrawProgress - 1.0f, 3.0f) + 1.70158f * std::pow(DrawProgress - 1.0f, 2.0f); // ease out back
+			const float DrawStartSize = g_Config.m_FcWeaponDrawAnimSize / 100.0f;
+			const float DrawScale = DrawProgress < 1.0f ? std::max(DrawStartSize + (1.0f - DrawStartSize) * DrawBack, 0.0f) : 1.0f;
+			// starts turned by fc_weapon_draw_anim_angle and turns to the aim (mirrored when looking left)
+			const float DrawTurn = DrawProgress < 1.0f ? g_Config.m_FcWeaponDrawAnimAngle * (pi / 180.0f) * (1.0f - DrawSlide) * (Direction.x < 0.0f ? -1.0f : 1.0f) : 0.0f;
+			const auto SetWeaponRotation = [&](float Rotation) {
+				Graphics()->QuadsSetRotation(Rotation + DrawTurn);
+			};
+			const vec2 DrawFrom = Position;
+			const auto DrawWeaponSprite = [&](int Offset, vec2 &Pos) {
+				if(DrawProgress < 1.0f)
+					Pos = mix(DrawFrom, Pos, DrawSlide);
+				Graphics()->RenderQuadContainerAsSprite(m_WeaponEmoteQuadContainerIndex, Offset, Pos.x, Pos.y, DrawScale, DrawScale);
+			};
+
 			// normal weapons
 			int CurrentWeapon = std::clamp(Player.m_Weapon, 0, NUM_WEAPONS - 1);
 			Graphics()->TextureSet(GameClient()->m_GameSkin.m_aSpriteWeapons[CurrentWeapon]);
@@ -916,14 +946,14 @@ void CPlayers::RenderPlayer(
 					if(!Inactive || LastAttackTime * HammerAnimationTimeScale < 1.0f)
 					{
 						if(Direction.x < 0.0f)
-							Graphics()->QuadsSetRotation(-pi / 2.0f - State.GetAttach()->m_Angle * pi * 2.0f);
+							SetWeaponRotation(-pi / 2.0f - State.GetAttach()->m_Angle * pi * 2.0f);
 						else
-							Graphics()->QuadsSetRotation(-pi / 2.0f + State.GetAttach()->m_Angle * pi * 2.0f);
+							SetWeaponRotation(-pi / 2.0f + State.GetAttach()->m_Angle * pi * 2.0f);
 					}
 					else
-						Graphics()->QuadsSetRotation(Direction.x < 0.0f ? 100.0f : 500.0f);
+						SetWeaponRotation(Direction.x < 0.0f ? 100.0f : 500.0f);
 
-					Graphics()->RenderQuadContainerAsSprite(m_WeaponEmoteQuadContainerIndex, QuadOffset, WeaponPosition.x, WeaponPosition.y);
+					DrawWeaponSprite(QuadOffset, WeaponPosition);
 					break;
 				}
 				case 1:
@@ -942,8 +972,8 @@ void CPlayers::RenderPlayer(
 					if(Direction.x < 0.0f)
 						QuadsRotation += pi;
 
-					Graphics()->QuadsSetRotation(QuadsRotation);
-					Graphics()->RenderQuadContainerAsSprite(m_WeaponEmoteQuadContainerIndex, QuadOffset, WeaponPosition.x, WeaponPosition.y);
+					SetWeaponRotation(QuadsRotation);
+					DrawWeaponSprite(QuadOffset, WeaponPosition);
 					break;
 				}
 				case 2:
@@ -957,8 +987,8 @@ void CPlayers::RenderPlayer(
 					if(IsSit)
 						WeaponPosition.y += 3.0f;
 
-					Graphics()->QuadsSetRotation(Angle + 2 * pi);
-					Graphics()->RenderQuadContainerAsSprite(m_WeaponEmoteQuadContainerIndex, QuadOffset, WeaponPosition.x, WeaponPosition.y);
+					SetWeaponRotation(Angle + 2 * pi);
+					DrawWeaponSprite(QuadOffset, WeaponPosition);
 					RenderHand(&RenderInfo,
 						Position + Direction * g_pData->m_Weapons.m_aId[WEAPON_GUN].m_Offsetx - Direction * Recoil * 10.0f + vec2(0.0f, g_pData->m_Weapons.m_aId[WEAPON_GUN].m_Offsety),
 						Direction, -3 * pi / 4, vec2(-15, 4), Alpha);
@@ -976,16 +1006,16 @@ void CPlayers::RenderPlayer(
 
 				if(Direction.x < 0.0f)
 				{
-					Graphics()->QuadsSetRotation(-pi / 2 - State.GetAttach()->m_Angle * pi * 2.0f);
+					SetWeaponRotation(-pi / 2 - State.GetAttach()->m_Angle * pi * 2.0f);
 					WeaponPosition.x -= g_pData->m_Weapons.m_aId[CurrentWeapon].m_Offsetx;
 					GameClient()->m_Effects.PowerupShine(WeaponPosition + vec2(32.0f, 0.0f), vec2(32.0f, 12.0f), Alpha);
 				}
 				else
 				{
-					Graphics()->QuadsSetRotation(-pi / 2 + State.GetAttach()->m_Angle * pi * 2.0f);
+					SetWeaponRotation(-pi / 2 + State.GetAttach()->m_Angle * pi * 2.0f);
 					GameClient()->m_Effects.PowerupShine(WeaponPosition - vec2(32.0f, 0.0f), vec2(32.0f, 12.0f), Alpha);
 				}
-				Graphics()->RenderQuadContainerAsSprite(m_WeaponEmoteQuadContainerIndex, QuadOffset, WeaponPosition.x, WeaponPosition.y);
+				DrawWeaponSprite(QuadOffset, WeaponPosition);
 
 				// HADOKEN
 				if(AttackTime <= 1.0f / 6.0f && g_pData->m_Weapons.m_aId[CurrentWeapon].m_NumSpriteMuzzles)
@@ -1040,8 +1070,8 @@ void CPlayers::RenderPlayer(
 					WeaponPosition.y += 3.0f;
 				if(Player.m_Weapon == WEAPON_GUN && g_Config.m_ClOldGunPosition)
 					WeaponPosition.y -= 8.0f;
-				Graphics()->QuadsSetRotation(State.GetAttach()->m_Angle * pi * 2.0f + Angle);
-				Graphics()->RenderQuadContainerAsSprite(m_WeaponEmoteQuadContainerIndex, QuadOffset, WeaponPosition.x, WeaponPosition.y);
+				SetWeaponRotation(State.GetAttach()->m_Angle * pi * 2.0f + Angle);
+				DrawWeaponSprite(QuadOffset, WeaponPosition);
 			}
 
 			if(Player.m_Weapon == WEAPON_GUN || Player.m_Weapon == WEAPON_SHOTGUN)
@@ -1447,6 +1477,8 @@ void CPlayers::CreateSpectatorTeeRenderInfo()
 
 void CPlayers::OnInit()
 {
+	std::fill(std::begin(m_aDrawWeapon), std::end(m_aDrawWeapon), -1);
+	std::fill(std::begin(m_aDrawWeaponTime), std::end(m_aDrawWeaponTime), -100.0f);
 	m_WeaponEmoteQuadContainerIndex = Graphics()->CreateQuadContainer(false);
 
 	Graphics()->SetColor(1.f, 1.f, 1.f, 1.f);

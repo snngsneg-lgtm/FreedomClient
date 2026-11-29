@@ -92,6 +92,8 @@
 #include "components/tclient/mumble.h"
 #include "components/tclient/outlines.h"
 #include "components/freedomclient/custom_eyes.h"
+#include "components/freedomclient/map_previews.h"
+#include "components/freedomclient/spec_self_view.h"
 #include "components/tclient/pet.h"
 #include "components/tclient/player_indicator.h"
 #include "components/tclient/rainbow.h"
@@ -281,6 +283,9 @@ public:
 
 	// Freedom: the eyes drawn in the eyes editor
 	CCustomEyes m_CustomEyes;
+	// Freedom: map previews (call vote list)
+	CMapPreviews m_MapPreviews;
+	CSpecSelfView m_SpecSelfView;
 
 private:
 	std::vector<class CComponent *> m_vpAll;

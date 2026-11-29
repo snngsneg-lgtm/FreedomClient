@@ -115,6 +115,31 @@ void CCamera::ResetAutoSpecCamera()
 
 void CCamera::UpdateCamera()
 {
+	// Freedom: an own zoom while spectating (fc_spec_zoom). Going into spec the game zoom is kept and
+	// the preset is used; coming back the game zoom returns at once (the snap below).
+	{
+		const bool Spectating = GameClient()->m_Snap.m_SpecInfo.m_Active && Client()->State() == IClient::STATE_ONLINE;
+		const bool Wanted = Spectating && g_Config.m_FcSpecZoom;
+		if(Wanted && !m_SpecZoomActive)
+		{
+			m_SpecZoomActive = true;
+			m_SpecZoomGameZoom = m_UserZoomTarget;
+			m_SpecZoomLevel = g_Config.m_FcSpecZoomLevel;
+			m_UserZoomTarget = ZoomStepsToValue(m_SpecZoomLevel - 10);
+		}
+		else if(!Wanted && m_SpecZoomActive)
+		{
+			m_SpecZoomActive = false;
+			m_UserZoomTarget = m_SpecZoomGameZoom;
+		}
+		else if(m_SpecZoomActive && m_SpecZoomLevel != g_Config.m_FcSpecZoomLevel)
+		{
+			// the preset was changed in the settings while spectating
+			m_SpecZoomLevel = g_Config.m_FcSpecZoomLevel;
+			m_UserZoomTarget = ZoomStepsToValue(m_SpecZoomLevel - 10);
+		}
+	}
+
 	// use hardcoded smooth camera for spectating unless player explicitly turn it off
 	bool CanUseCameraInfo = !GameClient()->m_MultiViewActivated;
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
@@ -427,6 +452,7 @@ void CCamera::OnReset()
 	m_Zooming = false;
 	m_AutoSpecCameraZooming = false;
 	m_UserZoomTarget = CCamera::ZoomStepsToValue(g_Config.m_ClDefaultZoom - 10);
+	m_SpecZoomActive = false; // the spectator zoom is applied again on top of the new default zoom
 }
 
 void CCamera::ConZoomPlus(IConsole::IResult *pResult, void *pUserData)

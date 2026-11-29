@@ -61,12 +61,12 @@ public:
 		bool m_OverSkin = false;
 	};
 
-	static constexpr int PRESET_CODE_LENGTH = 16;
+	static constexpr int PRESET_CODE_LENGTH = 8;
 
 	struct SPreset
 	{
 		std::string m_Name;
-		char m_aCode[PRESET_CODE_LENGTH + 1] = ""; // unique: 16 random letters and digits
+		char m_aCode[PRESET_CODE_LENGTH + 1] = ""; // unique: 8 random letters (upper and lower case) and digits
 		SDesign m_Design;
 		// a small texture of the normal eyes for the preview, made when it is first shown
 		IGraphics::CTextureHandle m_PreviewTexture;

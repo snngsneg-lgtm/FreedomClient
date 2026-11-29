@@ -97,6 +97,17 @@ private:
 	int ResolveDisplayLineIndex() const;
 	void ApplyCacheEntry(const SCacheEntry &Entry);
 	void StartRequest(IHttp *pHttp, const char *pTitle, const char *pArtist, const char *pAlbum, int64_t DurationMs);
+	// Freedom: Spicy Lyrics (fc_spicy_lyrics_key) first: search the track, then its lyrics; LRCLIB when it has none
+	enum class ERequestStage
+	{
+		Lrclib,
+		SpicySearch,
+		SpicyLyrics,
+	};
+	void StartLrclibRequest();
+	void StartSpicySearch();
+	void StartSpicyLyrics(const char *pTrackId);
+	bool ProcessSpicyResponse(const std::shared_ptr<IHttpRequest> &pFinished);
 	void ProcessRequest();
 	void SyncMediaClock(int64_t SnapshotPositionMs, int64_t DurationMs, bool Playing, bool ForceReset);
 	void EnsureLayout(ITextRender *pTextRender, float FontSize, int LineIndex);
@@ -113,6 +124,12 @@ private:
 	EDisplayState m_DisplayState = EDisplayState::Idle;
 	std::vector<SLine> m_vLines;
 	std::shared_ptr<IHttpRequest> m_pRequest;
+	ERequestStage m_RequestStage = ERequestStage::Lrclib;
+	IHttp *m_pRequestHttp = nullptr;
+	std::string m_RequestTitle;
+	std::string m_RequestArtist;
+	std::string m_RequestAlbum;
+	int64_t m_RequestDurationMs = 0;
 	std::unordered_map<std::string, SCacheEntry> m_Cache;
 	float m_NotFoundDisplayMs = 0.0f;
 	float m_OfflineDisplayMs = 0.0f;

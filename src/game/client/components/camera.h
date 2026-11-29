@@ -79,6 +79,10 @@ public:
 	bool m_AutoSpecCameraZooming;
 	bool m_AutoSpecCamera;
 	float m_UserZoomTarget;
+	// Freedom: spectator zoom (fc_spec_zoom)
+	bool m_SpecZoomActive = false;
+	float m_SpecZoomGameZoom = 1.0f;
+	int m_SpecZoomLevel = 0;
 
 	vec2 m_DyncamTargetCameraOffset;
 	vec2 m_aDyncamCurrentCameraOffset[NUM_DUMMIES];

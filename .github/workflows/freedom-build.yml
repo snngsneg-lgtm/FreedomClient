@@ -74,6 +74,6 @@ jobs:
     - name: Upload
       uses: actions/upload-artifact@v6
       with:
-        name: FreedomClient-${{ matrix.name }}
+        name: FreedomClient1.0-${{ matrix.name }}
         path: release/artifacts
         if-no-files-found: error

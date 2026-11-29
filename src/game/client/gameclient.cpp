@@ -125,6 +125,7 @@ void CGameClient::OnConsoleInit()
 					      &m_Skins,
 					      &m_Skins7,
 					      &m_CustomEyes, // Freedom: before the players, it rebuilds the eye textures
+					      &m_MapPreviews, // Freedom: map previews (loads in the background)
 					      &m_CountryFlags,
 					      &m_MapImages,
 					      &m_Effects, // doesn't render anything, just updates effects
@@ -183,6 +184,7 @@ void CGameClient::OnConsoleInit()
 					      &m_Chat,
 					      &m_Broadcast,
 					      &m_ImportantAlert,
+					      &m_SpecSelfView, // Freedom: own view in a corner while spectating, above the HUD
 					      &m_DebugHud,
 					      &m_TouchControls,
 					      &m_Scoreboard,
@@ -3935,6 +3937,8 @@ void CGameClient::SendKill()
 	if(m_FastPractice.ConsumeKillCommand())
 		return;
 	// bestclient
+	if(m_BcTools.InterceptKill()) // Freedom: lock the team first, the kill follows
+		return;
 	CNetMsg_Cl_Kill Msg;
 	Client()->SendPackMsgActive(&Msg, MSGFLAG_VITAL);
 
@@ -3963,7 +3967,9 @@ void CGameClient::ConTeam(IConsole::IResult *pResult, void *pUserData)
 
 void CGameClient::ConKill(IConsole::IResult *pResult, void *pUserData)
 {
-	((CGameClient *)pUserData)->SendKill();
+	CGameClient *pSelf = (CGameClient *)pUserData;
+	pSelf->m_BcTools.OnKillCommand(pSelf->m_Binds.m_ExecutingKey); // Freedom: holding the kill key sends /kill
+	pSelf->SendKill();
 }
 
 void CGameClient::ConReadyChange7(IConsole::IResult *pResult, void *pUserData)

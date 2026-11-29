@@ -708,20 +708,21 @@ CCustomEyes::EImportResult CCustomEyes::ImportPreset(const char *pText, int *pIn
 	if(pStart == nullptr)
 		return IMPORT_INVALID;
 	pStart += str_length(SHARE_PREFIX);
-	char aCode[PRESET_CODE_LENGTH + 1];
-	for(int i = 0; i < PRESET_CODE_LENGTH; ++i)
+	// the code: 8 characters (older versions wrote 16, those get a new code)
+	char aCode[32];
+	int CodeLength = 0;
+	while(CodeLength < 16 && IsPresetCodeChar(pStart[CodeLength]))
 	{
-		if(!IsPresetCodeChar(pStart[i]))
-			return IMPORT_INVALID;
-		aCode[i] = pStart[i];
+		aCode[CodeLength] = pStart[CodeLength];
+		++CodeLength;
 	}
-	aCode[PRESET_CODE_LENGTH] = '\0';
-	if(pStart[PRESET_CODE_LENGTH] != ':')
+	aCode[CodeLength] = '\0';
+	if(CodeLength == 0 || pStart[CodeLength] != ':')
 		return IMPORT_INVALID;
 
 	// the base64 part ends at the first character that can't be in it (the text may go on after it)
 	std::string Base64;
-	for(const char *p = pStart + PRESET_CODE_LENGTH + 1; *p; ++p)
+	for(const char *p = pStart + CodeLength + 1; *p; ++p)
 	{
 		if(!IsPresetCodeChar(*p) && *p != '+' && *p != '/' && *p != '=')
 			break;

@@ -542,31 +542,17 @@ void CHud::RenderTextInfo()
 #endif
 	if(Showfps)
 	{
+		// Freedom: the number changes 4 times a second and is drawn directly. At a high frame rate it
+		// changed every frame and the text container was rebuilt every frame: the counter flickered.
+		static int64_t s_LastFpsUpdate = 0;
+		if(m_LastFps < 0 || time_get() - s_LastFpsUpdate > time_freq() / 4)
+		{
+			m_LastFps = round_to_int(1.0f / Client()->FrameTimeAverage());
+			s_LastFpsUpdate = time_get();
+		}
 		char aBuf[16];
-		const int FramesPerSecond = round_to_int(1.0f / Client()->FrameTimeAverage());
-		str_format(aBuf, sizeof(aBuf), "%d", FramesPerSecond);
-
-		if(FramesPerSecond != m_LastFps || m_Width != m_LastFpsWidth || !m_FPSTextContainerIndex.Valid())
-		{
-			m_LastFps = FramesPerSecond;
-			m_LastFpsWidth = m_Width;
-			const float TextW = TextRender()->TextWidth(12.0f, aBuf, -1, -1.0f);
-
-			CTextCursor Cursor;
-			Cursor.SetPosition(vec2(m_Width - 10 - TextW, 5));
-			Cursor.m_FontSize = 12.0f;
-			auto OldFlags = TextRender()->GetRenderFlags();
-			TextRender()->SetRenderFlags(OldFlags | TEXT_RENDER_FLAG_ONE_TIME_USE);
-			if(m_FPSTextContainerIndex.Valid())
-				TextRender()->RecreateTextContainerSoft(m_FPSTextContainerIndex, &Cursor, aBuf);
-			else
-				TextRender()->CreateTextContainer(m_FPSTextContainerIndex, &Cursor, aBuf);
-			TextRender()->SetRenderFlags(OldFlags);
-		}
-		if(m_FPSTextContainerIndex.Valid())
-		{
-			TextRender()->RenderTextContainer(m_FPSTextContainerIndex, TextRender()->DefaultTextColor(), TextRender()->DefaultTextOutlineColor());
-		}
+		str_format(aBuf, sizeof(aBuf), "%d", m_LastFps);
+		TextRender()->Text(m_Width - 10 - TextRender()->TextWidth(12.0f, aBuf, -1, -1.0f), 5, 12.0f, aBuf, -1.0f);
 	}
 	if(g_Config.m_ClShowpred && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 	{
