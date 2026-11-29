@@ -1,5 +1,5 @@
 ### FreedomClient
-FreedomClient is cliend which based on T-Client and has original functions.
+FreedomClient is client which based on T-Client and has original functions.
 Open-source and free project by king страв.
 Allowed on every server in DDNet.
 
