@@ -7,7 +7,5 @@ Allowed on every server in DDNet.
 
 [Discord](https://discord.gg/6Sk7sZyzvE)
 
-We are fixing our client site.
-
 ### Features
 Original features: Tile rounding. Editing the player's eyes. Auto-locking of the team (reworked). A /spec preset and a separate block for tracking oneself, anti-ignore.
