@@ -143,10 +143,11 @@ void CFreedomUpdater::StartUpdate()
 		Client()->ViewLink(m_aReleaseUrl);
 		return;
 	}
-	char aPath[IO_MAX_PATH_LENGTH];
-	Storage()->GetBinaryPathAbsolute(CLIENT_FILE_NEW, aPath, sizeof(aPath));
 	Storage()->RemoveBinaryFile(CLIENT_FILE_NEW);
-	m_pDownload = HttpGetFile(m_aAssetUrl, Storage(), aPath, IStorage::TYPE_ABSOLUTE);
+	// storage type -2 for a download: the file name next to the client binary (an absolute path there
+	// would get the binary folder put in front of it again)
+	m_pDownload = HttpGetFile(m_aAssetUrl, Storage(), CLIENT_FILE_NEW, -2);
+	m_pDownload->SkipByFileTime(false);
 	m_pDownload->Timeout(CTimeout{20000, 0, 100, 30});
 	m_pDownload->LogProgress(HTTPLOG::FAILURE);
 	Http()->Run(m_pDownload);
