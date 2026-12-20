@@ -1,6 +1,7 @@
 #include "nameplates.h"
 
 #include <base/str.h>
+#include <base/time.h>
 
 #include <engine/font_icons.h>
 #include <engine/graphics.h>
@@ -408,6 +409,44 @@ public:
 		CNamePlatePartText(This) {}
 };
 
+// Freedom: the title of a Freedom Client player (from his run statistics), above the clan
+class CNamePlatePartTitle : public CNamePlatePartText
+{
+private:
+	int m_Title = -2;
+	float m_FontSize = -INFINITY;
+	bool m_Russian = false;
+	int m_PendingTitle = -1;
+	float m_PendingFontSize = 0.0f;
+	bool m_PendingRussian = false;
+
+protected:
+	bool UpdateNeeded(CGameClient &This, const CNamePlateData &Data) override
+	{
+		m_PendingTitle = !g_Config.m_FcTitles || !Data.m_ShowName ? -1 : (Data.m_InGame ? This.m_FreedomService.TitleOf(Data.m_ClientId) : 4);
+		m_Visible = m_PendingTitle >= 0;
+		if(!m_Visible)
+			return false;
+		m_PendingFontSize = Data.m_FontSizeClan * g_Config.m_FcTitlesSize / 100.0f;
+		m_PendingRussian = str_find_nocase(g_Config.m_ClLanguagefile, "russian") != nullptr;
+		m_Color = CRunStats::TitleColor(m_PendingTitle).WithAlpha(Data.m_Color.a);
+		return m_PendingTitle != m_Title || m_PendingFontSize != m_FontSize || m_PendingRussian != m_Russian;
+	}
+	void UpdateText(CGameClient &This, const CNamePlateData &Data) override
+	{
+		m_Title = m_PendingTitle;
+		m_FontSize = m_PendingFontSize;
+		m_Russian = m_PendingRussian;
+		CTextCursor Cursor;
+		Cursor.m_FontSize = m_FontSize;
+		This.TextRender()->CreateOrAppendTextContainer(m_TextContainerIndex, &Cursor, CRunStats::TitleName(m_Title, m_Russian));
+	}
+
+public:
+	CNamePlatePartTitle(CGameClient &This) :
+		CNamePlatePartText(This) {}
+};
+
 class CNamePlatePartHookStrongWeak : public CNamePlatePartSprite
 {
 protected:
@@ -731,6 +770,9 @@ private:
 		AddPart<CNamePlatePartNewLine>(This);
 
 		AddPart<CNamePlatePartClan>(This);
+		AddPart<CNamePlatePartNewLine>(This);
+
+		AddPart<CNamePlatePartTitle>(This); // Freedom
 		AddPart<CNamePlatePartNewLine>(This);
 
 		AddPart<CNamePlatePartReason>(This); // TClient
@@ -1100,6 +1142,34 @@ void CNamePlates::OnRender()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
+
+	// Freedom: anti-ignore, a red "!" above your tee for a few seconds after someone mentions you
+	if(g_Config.m_FcAntiIgnore && Client()->State() == IClient::STATE_ONLINE)
+	{
+		for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
+		{
+			if(Dummy == 1 && !Client()->DummyConnected())
+				continue;
+			const int ClientId = GameClient()->m_aLocalIds[Dummy];
+			const int64_t Mention = GameClient()->m_Chat.m_aLastMention[Dummy];
+			if(ClientId < 0 || ClientId >= MAX_CLIENTS || Mention == 0 || !GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
+				continue;
+			const float Since = (time_get() - Mention) / (float)time_freq();
+			const float Duration = (float)g_Config.m_FcAntiIgnoreTime;
+			if(Since < 0.0f || Since > Duration)
+				continue;
+			const float Alpha = Since < Duration - 0.5f ? 1.0f : (Duration - Since) / 0.5f;
+			const float Size = 52.0f * (1.0f + 0.12f * std::sin(Since * 9.0f)) * std::min(1.0f, Since * 6.0f + 0.4f);
+			const float NameFontSize = 18.0f + 20.0f * g_Config.m_ClNamePlatesSize / 100.0f;
+			const vec2 Pos = GameClient()->m_aClients[ClientId].m_RenderPos;
+			const float Width = TextRender()->TextWidth(Size, "!", -1, -1.0f);
+			TextRender()->TextColor(1.0f, 0.12f, 0.12f, Alpha);
+			TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.6f * Alpha);
+			TextRender()->Text(Pos.x - Width / 2.0f, Pos.y - 70.0f - NameFontSize - Size, Size, "!", -1.0f);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
+		}
+	}
 
 	int ShowDirection = g_Config.m_ClShowDirection;
 #if defined(CONF_VIDEORECORDER)

@@ -25,6 +25,11 @@ extern const char *GIT_SHORTREV_HASH;
 #define TCLIENT_VERSION "10.9.0"
 #endif
 
+// Freedom: the version the updater compares with the tag of the latest GitHub release ("v1.1")
+#ifndef FREEDOM_CLIENT_VERSION
+#define FREEDOM_CLIENT_VERSION "1.0"
+#endif
+
 // custom
 #define CLIENT_NAME "TClient"
 #define CLIENT_RELEASE_VERSION TCLIENT_VERSION

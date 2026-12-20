@@ -2862,7 +2862,17 @@ if(CLIENT)
     components/flow.h
     components/freedomclient/custom_eyes.cpp
     components/freedomclient/custom_eyes.h
+    components/freedomclient/app_volume.cpp
+    components/freedomclient/app_volume.h
+    components/freedomclient/freedom_service.cpp
+    components/freedomclient/freedom_service.h
+    components/freedomclient/falling_fx.cpp
+    components/freedomclient/falling_fx.h
     components/freedomclient/map_previews.cpp
+    components/freedomclient/run_stats.cpp
+    components/freedomclient/run_stats.h
+    components/freedomclient/updater.cpp
+    components/freedomclient/updater.h
     components/freedomclient/map_previews.h
     components/freedomclient/spec_self_view.cpp
     components/freedomclient/spec_self_view.h

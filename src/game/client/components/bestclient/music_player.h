@@ -37,6 +37,8 @@ public:
 	vec2 GetHudPushOffsetForRect(const CUIRect &Rect, float CanvasWidth, float CanvasHeight, float Padding = 0.0f) const;
 	CUIRect GetHudEditorRect(bool ForcePreview = false) const;
 	void RenderHudEditor(bool ForcePreview);
+	// Freedom: track, previous / play / next, a time and a volume slider (the scoreboard with the cursor)
+	bool RenderScoreboardControls(CUIRect View);
 
 private:
 	class CImpl;
@@ -44,6 +46,15 @@ private:
 
 	void RenderMusicPlayer(bool ForcePreview);
 	void EnsureImpl();
+
+	// Freedom: scoreboard controls
+	char m_SeekSliderId = 0;
+	char m_VolumeSliderId = 0;
+	float m_SeekDragValue = -1.0f;
+	float m_ShownVolume = -1.0f;
+	int64_t m_VolumeHoldUntil = 0;
+	int64_t m_LastVolumeSend = 0;
+	int m_HudDrag = 0; // Freedom: the expanded HUD player's slider being dragged: 1 time, 2 volume
 };
 
 #endif

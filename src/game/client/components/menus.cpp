@@ -1644,8 +1644,12 @@ void CMenus::RenderPopupFullscreen(CUIRect Screen)
 			m_Popup = POPUP_NONE;
 		}
 
+		// Freedom: after a ban ("wrong password too many times") the address is already reset
 		char aAddr[NETADDR_MAXSTRSIZE];
-		net_addr_str(&Client()->ServerAddress(), aAddr, sizeof(aAddr), true);
+		if(Client()->ServerAddress().type != 0)
+			net_addr_str(&Client()->ServerAddress(), aAddr, sizeof(aAddr), true);
+		else
+			str_copy(aAddr, Client()->ConnectAddressString());
 
 		static CButtonContainer s_ButtonTryAgain;
 		if(DoButton_Menu(&s_ButtonTryAgain, Localize("Try again"), 0, &TryAgain) ||

@@ -276,8 +276,8 @@ void CConfigManager::Init()
 	ConfigDomain ConfigDomain;
 	const auto &&AddVariable = [this, &ConfigDomain](SConfigVariable *pVariable) {
 		pVariable->m_ConfigDomain = ConfigDomain;
-		if(ConfigDomain == ConfigDomain::TCLIENT && str_startswith(pVariable->m_pScriptName, "fc_"))
-			pVariable->m_ConfigDomain = ConfigDomain::FREEDOM; // Freedom: own settings file
+		if(ConfigDomain == ConfigDomain::TCLIENT || ConfigDomain == ConfigDomain::FREEDOM)
+			pVariable->m_ConfigDomain = ConfigDomain::DDNET; // Freedom: everything in settings_freedomclient.cfg
 		m_vpAllVariables.push_back(pVariable);
 		if((pVariable->m_Flags & CFGFLAG_GAME) != 0)
 			m_vpGameVariables.push_back(pVariable);

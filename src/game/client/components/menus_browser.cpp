@@ -1937,9 +1937,9 @@ enum
 
 void CMenus::RenderServerbrowserTabBar(CUIRect TabBar)
 {
-	CUIRect FilterTabButton, InfoTabButton, FriendsTabButton;
-	TabBar.VSplitLeft(TabBar.w / 3.0f, &FilterTabButton, &TabBar);
-	TabBar.VSplitMid(&InfoTabButton, &FriendsTabButton);
+	CUIRect FilterTabButton, InfoTabButton, FriendsTabButton, Rest;
+	TabBar.VSplitLeft(TabBar.w / 3.0f, &FilterTabButton, &Rest);
+	Rest.VSplitMid(&InfoTabButton, &FriendsTabButton);
 
 	const ColorRGBA ColorActive = ColorRGBA(0.0f, 0.0f, 0.0f, 0.3f);
 	const ColorRGBA ColorInactive = ColorRGBA(0.0f, 0.0f, 0.0f, 0.15f);
@@ -1987,17 +1987,21 @@ void CMenus::RenderServerbrowserTabBar(CUIRect TabBar)
 			const ColorRGBA LabelColor = UnderChip ? ColorRGBA(0.06f, 0.06f, 0.08f, 1.0f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.75f);
 
 			// icon + label centered together
-			constexpr float IconSize = 9.0f;
+			constexpr float IconSize = 11.0f;
 			constexpr float Gap = 3.0f;
-			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
-			TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
-			const float IconW = TextRender()->TextWidth(IconSize, apIcons[Page]);
-			TextRender()->SetRenderFlags(0);
-			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+			float IconW = 0.0f;
+			if(apIcons[Page])
+			{
+				TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+				TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
+				IconW = TextRender()->TextWidth(IconSize, apIcons[Page]);
+				TextRender()->SetRenderFlags(0);
+				TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+			}
 			const float MaxLabelW = std::max(Segment.w - IconW - Gap - 8.0f, 1.0f);
 			// shrink the font so the label always stays on one line
-			const float FullLabelW = TextRender()->TextWidth(9.5f, apLabels[Page]);
-			const float LabelSize = FullLabelW > MaxLabelW ? std::max(9.5f * MaxLabelW / FullLabelW, 5.0f) : 9.5f;
+			const float FullLabelW = TextRender()->TextWidth(10.5f, apLabels[Page]);
+			const float LabelSize = FullLabelW > MaxLabelW ? std::max(10.5f * MaxLabelW / FullLabelW, 5.0f) : 10.5f;
 			const float LabelW = TextRender()->TextWidth(LabelSize, apLabels[Page]);
 			CUIRect Content = {Segment.x + (Segment.w - (IconW + Gap + LabelW)) / 2.0f, Segment.y, IconW + Gap + LabelW, Segment.h};
 			CUIRect IconRect, LabelRect;
@@ -2007,11 +2011,14 @@ void CMenus::RenderServerbrowserTabBar(CUIRect TabBar)
 			TextRender()->TextColor(LabelColor);
 			if(UnderChip) // dark text on the white chip: no gray outline around the letters
 				TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
-			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
-			TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
-			Ui()->DoLabel(&IconRect, apIcons[Page], IconSize, TEXTALIGN_MC);
-			TextRender()->SetRenderFlags(0);
-			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+			if(apIcons[Page])
+			{
+				TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+				TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
+				Ui()->DoLabel(&IconRect, apIcons[Page], IconSize, TEXTALIGN_MC);
+				TextRender()->SetRenderFlags(0);
+				TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+			}
 			Ui()->DoLabel(&LabelRect, apLabels[Page], LabelSize, TEXTALIGN_ML);
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
 			TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
@@ -2161,7 +2168,7 @@ void CMenus::RenderServerbrowser(CUIRect MainView)
 			CommunityCard.Margin(6.0f, &CommunityFilter);
 			RenderServerbrowserCommunitiesFilter(CommunityFilter);
 		}
-		Right.HSplitTop(26.0f, &TabBar, &Right);
+		Right.HSplitTop(30.0f, &TabBar, &Right);
 		Right.HSplitTop(6.0f, nullptr, &ToolBox);
 
 		bool WasListboxItemActivated;

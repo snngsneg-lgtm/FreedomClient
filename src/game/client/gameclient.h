@@ -94,6 +94,10 @@
 #include "components/freedomclient/custom_eyes.h"
 #include "components/freedomclient/map_previews.h"
 #include "components/freedomclient/spec_self_view.h"
+#include "components/freedomclient/freedom_service.h"
+#include "components/freedomclient/updater.h"
+#include "components/freedomclient/run_stats.h"
+#include "components/freedomclient/falling_fx.h"
 #include "components/tclient/pet.h"
 #include "components/tclient/player_indicator.h"
 #include "components/tclient/rainbow.h"
@@ -286,6 +290,10 @@ public:
 	// Freedom: map previews (call vote list)
 	CMapPreviews m_MapPreviews;
 	CSpecSelfView m_SpecSelfView;
+	CFreedomService m_FreedomService;
+	CFreedomUpdater m_FreedomUpdater;
+	CRunStats m_RunStats;
+	CFallingFx m_FallingFx;
 
 private:
 	std::vector<class CComponent *> m_vpAll;

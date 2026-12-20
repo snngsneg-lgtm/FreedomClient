@@ -638,6 +638,8 @@ protected:
 	// found in menus_settings_credits.cpp
 	void RenderSettingsFreedomClient(CUIRect MainView);	void RenderFreedomVisualsTab(CUIRect MainView);
 	void RenderFreedomToolsTab(CUIRect MainView);
+	void RenderFreedomRunsHistory(CUIRect MainView); // Freedom: the runs of the run statistics
+	bool m_FreedomRunsView = false;
 	// Section contents of the Visuals / Tools tabs (features ported from BestClient)
 	void RenderFreedomUiStyleSettings(CUIRect &View, float LineSize);
 	void RenderFreedomScoreboardSettings(CUIRect &View, float LineSize);

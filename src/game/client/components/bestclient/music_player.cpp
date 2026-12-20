@@ -26,6 +26,7 @@
 
 #include <game/client/bc_ui_animations.h>
 #include <game/client/components/bestclient/media_decoder.h>
+#include <game/client/components/freedomclient/app_volume.h>
 #include <game/client/components/hud_layout.h>
 #include <game/client/gameclient.h>
 #include <game/client/ui.h>
@@ -47,6 +48,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -170,6 +172,8 @@ namespace
 		bool m_CanPrev = false;
 		bool m_CanPlayPause = false;
 		bool m_CanNext = false;
+		bool m_CanSeek = false; // Freedom
+		float m_Volume = -1.0f; // Freedom: the playing app's volume 0..1, -1 unknown
 		bool m_HasVisualizer = false;
 		SMusicArt m_Art;
 		BestClientVisualizer::SVisualizerFrame m_Visualizer;
@@ -251,6 +255,9 @@ namespace
 		virtual void Previous() = 0;
 		virtual void PlayPause() = 0;
 		virtual void Next() = 0;
+		// Freedom: seeking and the volume of the playing app, where the platform has them
+		virtual void Seek(int64_t PositionMs) { (void)PositionMs; }
+		virtual void SetVolume(float Volume) { (void)Volume; }
 	};
 
 	static bool IsUrlScheme(const std::string &Url, const char *pScheme)
@@ -895,8 +902,11 @@ namespace
 		bool m_RequestPrev = false;
 		bool m_RequestPlayPause = false;
 		bool m_RequestNext = false;
+		int64_t m_RequestSeekMs = -1; // Freedom
+		float m_RequestVolume = -1.0f; // Freedom
 		bool m_HasSnapshot = false;
 		SNowPlayingSnapshot m_LatestSnapshot;
+
 
 		static int64_t ToMilliseconds(winrt::Windows::Foundation::TimeSpan TimeSpan)
 		{
@@ -982,17 +992,26 @@ namespace
 			{
 				Out.m_ServiceId = SessionId(Session);
 
+				// Freedom: these can be empty for a moment (a browser while seeking): no use of empty objects
 				auto PlaybackInfo = Session.GetPlaybackInfo();
+				if(!PlaybackInfo)
+					return false;
 				auto Controls = PlaybackInfo.Controls();
+				if(!Controls)
+					return false;
 				Out.m_PlaybackState = TranslatePlaybackState(PlaybackInfo.PlaybackStatus());
 
 				auto Timeline = Session.GetTimelineProperties();
-				Out.m_PositionMs = ToMilliseconds(Timeline.Position());
-				Out.m_DurationMs = std::max<int64_t>(0, ToMilliseconds(Timeline.EndTime()) - ToMilliseconds(Timeline.StartTime()));
+				if(Timeline)
+				{
+					Out.m_PositionMs = ToMilliseconds(Timeline.Position());
+					Out.m_DurationMs = std::max<int64_t>(0, ToMilliseconds(Timeline.EndTime()) - ToMilliseconds(Timeline.StartTime()));
+				}
 
 				Out.m_CanPrev = Controls.IsPreviousEnabled();
 				Out.m_CanNext = Controls.IsNextEnabled();
 				Out.m_CanPlayPause = Controls.IsPauseEnabled() || Controls.IsPlayEnabled() || Controls.IsPlayPauseToggleEnabled();
+				Out.m_CanSeek = Controls.IsPlaybackPositionEnabled() && Out.m_DurationMs > 0;
 			}
 			catch(...)
 			{
@@ -1002,6 +1021,8 @@ namespace
 			try
 			{
 				auto MediaProps = Session.TryGetMediaPropertiesAsync().get();
+				if(!MediaProps)
+					throw std::runtime_error("no media properties");
 				Out.m_Title = winrt::to_string(MediaProps.Title());
 				Out.m_Artist = winrt::to_string(MediaProps.Artist());
 				Out.m_Album = winrt::to_string(MediaProps.AlbumTitle());
@@ -1168,6 +1189,9 @@ namespace
 			std::string CurrentSessionId;
 			SNowPlayingSnapshot LastSnapshot;
 			std::string OrderedShuffleSessionId;
+			std::string VolumeServiceId;
+			float CachedVolume = -1.0f;
+			auto LastVolumeRead = std::chrono::steady_clock::now();
 
 			while(true)
 			{
@@ -1175,10 +1199,12 @@ namespace
 				bool RequestPrev = false;
 				bool RequestPlayPause = false;
 				bool RequestNext = false;
+				int64_t RequestSeekMs = -1;
+				float RequestVolume = -1.0f;
 				{
 					std::unique_lock<std::mutex> Lock(m_Mutex);
 					m_Cv.wait_for(Lock, std::chrono::milliseconds(100), [this]() {
-						return m_Shutdown || m_PollRequested || m_RequestPrev || m_RequestPlayPause || m_RequestNext;
+						return m_Shutdown || m_PollRequested || m_RequestPrev || m_RequestPlayPause || m_RequestNext || m_RequestSeekMs >= 0 || m_RequestVolume >= 0.0f;
 					});
 					if(m_Shutdown)
 						break;
@@ -1191,6 +1217,10 @@ namespace
 					m_RequestPrev = false;
 					m_RequestPlayPause = false;
 					m_RequestNext = false;
+					RequestSeekMs = m_RequestSeekMs;
+					RequestVolume = m_RequestVolume;
+					m_RequestSeekMs = -1;
+					m_RequestVolume = -1.0f;
 				}
 
 				if(!Manager)
@@ -1219,10 +1249,34 @@ namespace
 						Session.TrySkipNextAsync().get();
 					});
 
-				if(PollRequested || RequestPrev || RequestPlayPause || RequestNext)
+				if(Manager && RequestSeekMs >= 0)
+					WithSession(Manager, CurrentSessionId, [&](auto &&Session) {
+						auto Timeline = Session.GetTimelineProperties();
+						const int64_t Start = Timeline ? Timeline.StartTime().count() : 0;
+						Session.TryChangePlaybackPositionAsync(Start + RequestSeekMs * 10000).get();
+					});
+				if(RequestVolume >= 0.0f && !CurrentSessionId.empty())
+				{
+					const float Volume = std::clamp(RequestVolume, 0.0f, 1.0f);
+					FreedomAppVolumeSet(CurrentSessionId.c_str(), Volume);
+				}
+
+				if(PollRequested || RequestPrev || RequestPlayPause || RequestNext || RequestSeekMs >= 0 || RequestVolume >= 0.0f)
 				{
 					SNowPlayingSnapshot Snapshot;
 					const bool HasSnapshot = PollSessions(Manager, CurrentSessionId, Snapshot);
+					if(HasSnapshot)
+					{
+						// the volume is read at most twice a second (it walks the audio sessions)
+						const auto Now = std::chrono::steady_clock::now();
+						if(RequestVolume >= 0.0f || Snapshot.m_ServiceId != VolumeServiceId || Now - LastVolumeRead > std::chrono::milliseconds(500))
+						{
+							CachedVolume = FreedomAppVolumeGet(Snapshot.m_ServiceId.c_str());
+							VolumeServiceId = Snapshot.m_ServiceId;
+							LastVolumeRead = Now;
+						}
+						Snapshot.m_Volume = CachedVolume;
+					}
 					LastSnapshot = HasSnapshot ? Snapshot : SNowPlayingSnapshot();
 					if(!HasSnapshot || !ShouldForceOrderedNavigation(LastSnapshot))
 						OrderedShuffleSessionId.clear();
@@ -1292,6 +1346,24 @@ namespace
 		void Next() override
 		{
 			QueueAction(m_RequestNext);
+		}
+
+		void Seek(int64_t PositionMs) override
+		{
+			{
+				std::lock_guard<std::mutex> Lock(m_Mutex);
+				m_RequestSeekMs = std::max<int64_t>(0, PositionMs);
+			}
+			m_Cv.notify_one();
+		}
+
+		void SetVolume(float Volume) override
+		{
+			{
+				std::lock_guard<std::mutex> Lock(m_Mutex);
+				m_RequestVolume = std::clamp(Volume, 0.0f, 1.0f);
+			}
+			m_Cv.notify_one();
 		}
 	};
 #endif
@@ -2363,7 +2435,7 @@ namespace
 		};
 		Metrics.m_CompactW = ComputeCompactW(DisplayedTextSlotWidth);
 
-		const float BottomExtraH = 14.5f * Metrics.m_Scale * TextScale;
+		const float BottomExtraH = 21.0f * Metrics.m_Scale * TextScale; // Freedom: + the time slider
 		Metrics.m_ExpandedH = Metrics.m_CompactH + BottomExtraH;
 		auto ComputeExpandedW = [&](float TextSlotWidth, float CompactW) {
 			(void)TextSlotWidth;
@@ -2869,6 +2941,8 @@ enum class EProviderCommand
 	PREVIOUS,
 	PLAY_PAUSE,
 	NEXT,
+	SEEK, // Freedom: value in ms
+	VOLUME, // Freedom: value in 1/1000
 };
 
 class CNowPlayingProviderThread
@@ -2897,13 +2971,13 @@ public:
 			m_Thread.join();
 	}
 
-	void SendCommand(EProviderCommand Cmd)
+	void SendCommand(EProviderCommand Cmd, int64_t Value = 0)
 	{
 		{
 			std::lock_guard<std::mutex> Lock(m_Mutex);
 			if(m_Shutdown)
 				return;
-			m_vCommands.push_back(Cmd);
+			m_vCommands.push_back({Cmd, Value});
 		}
 		m_Cv.notify_all();
 	}
@@ -2936,7 +3010,7 @@ private:
 
 		while(true)
 		{
-			std::vector<EProviderCommand> vCommands;
+			std::vector<std::pair<EProviderCommand, int64_t>> vCommands;
 			{
 				std::unique_lock<std::mutex> Lock(m_Mutex);
 				m_Cv.wait_for(Lock, std::chrono::milliseconds(125), [&]() {
@@ -2950,13 +3024,15 @@ private:
 
 			if(pProvider)
 			{
-				for(EProviderCommand Cmd : vCommands)
+				for(const auto &[Cmd, Value] : vCommands)
 				{
 					switch(Cmd)
 					{
 					case EProviderCommand::PREVIOUS: pProvider->Previous(); break;
 					case EProviderCommand::PLAY_PAUSE: pProvider->PlayPause(); break;
 					case EProviderCommand::NEXT: pProvider->Next(); break;
+					case EProviderCommand::SEEK: pProvider->Seek(Value); break;
+					case EProviderCommand::VOLUME: pProvider->SetVolume(Value / 1000.0f); break;
 					}
 				}
 
@@ -2977,7 +3053,7 @@ private:
 	std::mutex m_Mutex;
 	std::condition_variable m_Cv;
 	bool m_Shutdown = false;
-	std::vector<EProviderCommand> m_vCommands;
+	std::vector<std::pair<EProviderCommand, int64_t>> m_vCommands;
 	std::mutex m_SnapshotMutex;
 	bool m_HasNewSnapshot = false;
 	SNowPlayingSnapshot m_LatestSnapshot;
@@ -3004,6 +3080,19 @@ public:
 	int64_t m_PlaybackAnchorPositionMs = 0;
 	int64_t m_PlaybackAnchorTick = 0;
 	int64_t m_LastRawSnapshotPositionMs = -1;
+	// Freedom: after a seek the app reports the old position for a moment: it is held until the
+	// reports reach the new one (or 3 s pass), and the shown position jumps right there
+	int64_t m_SeekHoldTargetMs = -1;
+	int64_t m_SeekHoldTick = 0;
+
+	void BeginSeek(int64_t TargetMs, int64_t Now)
+	{
+		m_PlaybackAnchorPositionMs = std::max<int64_t>(0, TargetMs);
+		m_PlaybackAnchorTick = Now;
+		m_VisualPositionMs = (float)m_PlaybackAnchorPositionMs;
+		m_SeekHoldTargetMs = m_PlaybackAnchorPositionMs;
+		m_SeekHoldTick = Now;
+	}
 	EMusicPlaybackState m_PlaybackAnchorState = EMusicPlaybackState::STOPPED;
 	std::string m_LastArtKey;
 	std::string m_LoadedArtTrackKey;
@@ -3644,12 +3733,31 @@ public:
 			m_LastRawSnapshotPositionMs >= 0 &&
 			SnapshotPosition + 500 < m_LastRawSnapshotPositionMs;
 		const bool StaleRewind = Drift < -1500 && !SnapshotSeekedBackwards;
-		const bool NeedsHardResync =
+		bool NeedsHardResync =
 			TrackIdentityChanged ||
 			m_PlaybackAnchorTick == 0 ||
 			(!StaleRewind && (StateChanged || Drift > 1500 || Drift < -1500));
 
-		if(NeedsHardResync)
+		// Freedom: a seek is running: positions far from it are the old ones, keep the seek
+		bool HoldSeek = false;
+		if(m_SeekHoldTargetMs >= 0)
+		{
+			const int64_t Elapsed = m_PlaybackAnchorState == EMusicPlaybackState::PLAYING ? (Now - m_SeekHoldTick) * 1000 / time_freq() : 0;
+			const int64_t Expected = m_SeekHoldTargetMs + Elapsed;
+			if(TrackIdentityChanged || absolute(SnapshotPosition - Expected) < 1500 || Now - m_SeekHoldTick > time_freq() * 3)
+				m_SeekHoldTargetMs = -1; // the app is there (or it did not seek): back to normal
+			else
+				HoldSeek = true;
+		}
+		if(HoldSeek)
+			NeedsHardResync = false;
+
+		if(HoldSeek)
+		{
+			m_PlaybackAnchorPositionMs = std::max<int64_t>(0, PredictedPosition);
+			m_PlaybackAnchorTick = Now;
+		}
+		else if(NeedsHardResync)
 		{
 			m_PlaybackAnchorPositionMs = SnapshotPosition;
 			m_PlaybackAnchorTick = Now;
@@ -3666,7 +3774,8 @@ public:
 			m_PlaybackAnchorTick = Now;
 		}
 
-		m_LastRawSnapshotPositionMs = SnapshotPosition;
+		if(!HoldSeek)
+			m_LastRawSnapshotPositionMs = SnapshotPosition;
 		m_PlaybackTrackKey = TrackKey;
 		m_PlaybackAnchorState = Snapshot.m_PlaybackState;
 		m_Snapshot = std::move(Snapshot);
@@ -3676,7 +3785,7 @@ public:
 	float VisualPositionMs(float Delta)
 	{
 		const float Target = (float)DisplayPositionMs();
-		if(m_PlaybackTrackKey != m_VisualTrackKey)
+		if(m_PlaybackTrackKey != m_VisualTrackKey || absolute(Target - m_VisualPositionMs) > 1200.0f)
 		{
 			m_VisualTrackKey = m_PlaybackTrackKey;
 			m_VisualPositionMs = Target;
@@ -4413,19 +4522,37 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 	CUIRect PrevRect;
 	CUIRect PlayRect;
 	CUIRect NextRect;
+	// Freedom: the volume (right of the buttons) and the time slider (below them, the full width)
+	const int64_t Now = time_get();
+	const float HudVolume = Now < m_VolumeHoldUntil ? m_ShownVolume : Snapshot.m_Volume;
+	const bool HasVolume = !ForcePreview && HudVolume >= 0.0f;
+	const bool HasSeekBar = Snapshot.m_DurationMs > 0;
+	CUIRect VolumeIconRect{}, VolumeBarRect{}, VolumeTextRect{}, SeekBarRect{}, SeekTimesRect{};
 	{
 		const float ButtonsPad = BottomPadX;
 		const float ButtonGap = 1.15f * Scale * WidthScale;
-		const float ButtonRowTop = ArtistRect.y + ArtistRect.h + 0.55f * Scale;
-		const float ButtonRowBottom = View.y + View.h - 0.85f * Scale;
-		const float ButtonRowH = std::max(4.8f * Scale * TextScale, ButtonRowBottom - ButtonRowTop);
-		const float ButtonsAreaW = std::max(0.0f, View.w - ButtonsPad * 2.0f);
-		const float ButtonW = std::max(0.0f, (ButtonsAreaW - ButtonGap * 2.0f) / 3.0f);
-		const float ButtonH = std::min(ButtonRowH, 7.2f * Scale * TextScale);
-		const float ButtonsY = ButtonRowTop + std::max(0.0f, (ButtonRowH - ButtonH) * 0.5f);
-		PrevRect = {View.x + ButtonsPad, ButtonsY, ButtonW, ButtonH};
-		PlayRect = {PrevRect.x + ButtonW + ButtonGap, ButtonsY, ButtonW, ButtonH};
-		NextRect = {PlayRect.x + ButtonW + ButtonGap, ButtonsY, ButtonW, ButtonH};
+		const float ButtonRowTop = ArtistRect.y + ArtistRect.h + 0.45f * Scale;
+		const float ButtonH = 5.2f * Scale * TextScale;
+		const float ButtonW = ButtonH * 1.45f;
+		const float RowW = std::max(0.0f, View.w - ButtonsPad * 2.0f);
+		const float ButtonsAreaW = HasVolume ? RowW * 0.5f : RowW;
+		const float ButtonsX = View.x + ButtonsPad + std::max(0.0f, (ButtonsAreaW - (ButtonW * 3.0f + ButtonGap * 2.0f)) * 0.5f);
+		PrevRect = {ButtonsX, ButtonRowTop, ButtonW, ButtonH};
+		PlayRect = {PrevRect.x + ButtonW + ButtonGap, ButtonRowTop, ButtonW, ButtonH};
+		NextRect = {PlayRect.x + ButtonW + ButtonGap, ButtonRowTop, ButtonW, ButtonH};
+		if(HasVolume)
+		{
+			const float VolumeX = View.x + ButtonsPad + RowW * 0.5f + 1.0f * Scale * WidthScale;
+			const float VolumeW = View.x + View.w - ButtonsPad - VolumeX;
+			const float IconW = ButtonH * 0.9f;
+			const float TextW = 6.5f * Scale * TextScale * WidthScale;
+			VolumeIconRect = {VolumeX, ButtonRowTop, IconW, ButtonH};
+			VolumeTextRect = {VolumeX + VolumeW - TextW, ButtonRowTop, TextW, ButtonH};
+			VolumeBarRect = {VolumeX + IconW + 0.6f * Scale, ButtonRowTop, std::max(0.0f, VolumeW - IconW - TextW - 1.4f * Scale), ButtonH};
+		}
+		const float SeekTop = ButtonRowTop + ButtonH + 0.55f * Scale;
+		SeekBarRect = {View.x + ButtonsPad, SeekTop, RowW, 2.4f * Scale};
+		SeekTimesRect = {View.x + ButtonsPad, SeekTop + SeekBarRect.h + 0.1f * Scale, RowW, 2.9f * Scale * TextScale};
 	}
 	const CUIRect UiPrevRect = HudToUiRect(PrevRect, UiScreen, Width, Height);
 	const CUIRect UiPlayRect = HudToUiRect(PlayRect, UiScreen, Width, Height);
@@ -4449,6 +4576,42 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::PLAY_PAUSE);
 		if(Clicked && NextHovered)
 			m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::NEXT);
+
+		// Freedom: the time and volume sliders: press on one and drag, the seek happens on release
+		const float SliderMargin = 1.2f * Scale;
+		const auto SliderValue = [&](const CUIRect &Rect) { return std::clamp((MousePos.x - Rect.x) / std::max(Rect.w, 0.001f), 0.0f, 1.0f); };
+		if(Clicked && m_HudDrag == 0)
+		{
+			if(HasSeekBar && Snapshot.m_CanSeek && IsPointInsideRect(SeekBarRect, MousePos, SliderMargin))
+				m_HudDrag = 1;
+			else if(HasVolume && IsPointInsideRect(VolumeBarRect, MousePos, SliderMargin))
+				m_HudDrag = 2;
+		}
+		if(m_HudDrag == 1)
+			m_SeekDragValue = SliderValue(SeekBarRect);
+		else if(m_HudDrag == 2)
+		{
+			m_ShownVolume = SliderValue(VolumeBarRect);
+			m_VolumeHoldUntil = Now + time_freq();
+			if(Now - m_LastVolumeSend > time_freq() / 20)
+			{
+				m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::VOLUME, (int64_t)std::round(m_ShownVolume * 1000.0f));
+				m_LastVolumeSend = Now;
+			}
+		}
+		if(m_HudDrag != 0 && !Input()->KeyIsPressed(KEY_MOUSE_1))
+		{
+			if(m_HudDrag == 1 && m_SeekDragValue >= 0.0f)
+			{
+				const int64_t Target = (int64_t)(m_SeekDragValue * Snapshot.m_DurationMs);
+				m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::SEEK, Target);
+				m_pImpl->BeginSeek(Target, Now);
+				m_SeekDragValue = -1.0f;
+			}
+			else if(m_HudDrag == 2)
+				m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::VOLUME, (int64_t)std::round(m_ShownVolume * 1000.0f));
+			m_HudDrag = 0;
+		}
 	}
 
 	const CUIRect UiTextArea = HudToUiRect(LayoutTextArea, UiScreen, Width, Height);
@@ -4586,6 +4749,44 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 		RenderButtonIcon(UiPrevRect, FontIcon::BACKWARD_STEP, Snapshot.m_CanPrev, PrevHovered);
 		RenderButtonIcon(UiPlayRect, Snapshot.m_PlaybackState == EMusicPlaybackState::PLAYING ? FontIcon::PAUSE : FontIcon::PLAY, Snapshot.m_CanPlayPause, PlayHovered);
 		RenderButtonIcon(UiNextRect, FontIcon::FORWARD_STEP, Snapshot.m_CanNext, NextHovered);
+
+		// Freedom: a thin track with the played part white and a knob
+		const auto RenderSlider = [&](const CUIRect &HudRect, float Value, bool Active) {
+			const CUIRect UiRect = HudToUiRect(HudRect, UiScreen, Width, Height);
+			const float LineH = std::max(1.0f, 0.75f * Scale * UiFontScale);
+			const float LineY = UiRect.y + (UiRect.h - LineH) * 0.5f;
+			Graphics()->DrawRect(UiRect.x, LineY, UiRect.w, LineH, ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f * ControlsRenderT), IGraphics::CORNER_ALL, LineH * 0.5f);
+			Graphics()->DrawRect(UiRect.x, LineY, UiRect.w * Value, LineH, ColorRGBA(1.0f, 1.0f, 1.0f, 0.92f * ControlsRenderT), IGraphics::CORNER_ALL, LineH * 0.5f);
+			const float Knob = LineH * (Active ? 3.2f : 2.4f);
+			Graphics()->DrawRect(UiRect.x + UiRect.w * Value - Knob * 0.5f, LineY + LineH * 0.5f - Knob * 0.5f, Knob, Knob, ColorRGBA(1.0f, 1.0f, 1.0f, ControlsRenderT), IGraphics::CORNER_ALL, Knob * 0.5f);
+		};
+		const ColorRGBA SmallTextColor(1.0f, 1.0f, 1.0f, 0.62f * ControlsRenderT);
+		if(HasVolume)
+		{
+			const float Volume = std::clamp(Now < m_VolumeHoldUntil ? m_ShownVolume : HudVolume, 0.0f, 1.0f);
+			RenderSlider(VolumeBarRect, Volume, m_HudDrag == 2);
+			const CUIRect UiIcon = HudToUiRect(VolumeIconRect, UiScreen, Width, Height);
+			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+			TextRender()->TextColor(ColorRGBA(0.9f, 0.92f, 0.96f, 0.85f * ControlsRenderT));
+			Ui()->DoLabel(&UiIcon, FontIcon::HEADPHONES, UiIcon.h * 0.62f, TEXTALIGN_MC);
+			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+			char aVolume[16];
+			str_format(aVolume, sizeof(aVolume), "%d%%", (int)std::round(Volume * 100.0f));
+			const CUIRect UiVolumeText = HudToUiRect(VolumeTextRect, UiScreen, Width, Height);
+			TextRender()->TextColor(SmallTextColor);
+			Ui()->DoLabel(&UiVolumeText, aVolume, 2.9f * Scale * TextScale * UiFontScale, TEXTALIGN_MR);
+		}
+		if(HasSeekBar)
+		{
+			const int64_t Duration = Snapshot.m_DurationMs;
+			const int64_t Shown = m_HudDrag == 1 && m_SeekDragValue >= 0.0f ? (int64_t)(m_SeekDragValue * Duration) : (int64_t)PositionMs;
+			RenderSlider(SeekBarRect, std::clamp((float)Shown / (float)Duration, 0.0f, 1.0f), m_HudDrag == 1);
+			const CUIRect UiTimes = HudToUiRect(SeekTimesRect, UiScreen, Width, Height);
+			const float TimeFont = 2.6f * Scale * TextScale * UiFontScale;
+			TextRender()->TextColor(SmallTextColor);
+			Ui()->DoLabel(&UiTimes, FormatMusicPositionMs(Shown).c_str(), TimeFont, TEXTALIGN_ML);
+			Ui()->DoLabel(&UiTimes, FormatMusicPositionMs(Duration).c_str(), TimeFont, TEXTALIGN_MR);
+		}
 	}
 
 	Graphics()->MapScreenToSize(Width, Height);
@@ -4625,4 +4826,134 @@ float MusicPlayerLegacyHudAnchorOffsetCanvasX(ITextRender *pTextRender, int Layo
 	if(pOutReady)
 		*pOutReady = true;
 	return 0.5f * (AnchorExpandedW - CompactW) * (HudLayout::CANVAS_WIDTH / Width);
+}
+
+// Freedom: the music in the scoreboard (with the cursor): what plays, previous / play / next,
+// seeking on a time slider and the volume of the app that plays
+static void FormatTrackTime(int64_t Ms, char *pBuf, int BufSize)
+{
+	const int64_t Seconds = std::max<int64_t>(0, Ms / 1000);
+	if(Seconds >= 3600)
+		str_format(pBuf, BufSize, "%d:%02d:%02d", (int)(Seconds / 3600), (int)(Seconds / 60 % 60), (int)(Seconds % 60));
+	else
+		str_format(pBuf, BufSize, "%d:%02d", (int)(Seconds / 60), (int)(Seconds % 60));
+}
+
+bool CMusicPlayer::RenderScoreboardControls(CUIRect View)
+{
+	if(!g_Config.m_BcMusicPlayer || !m_pImpl || !m_pImpl->m_pProviderThread || !m_pImpl->m_Snapshot.m_Valid)
+		return false;
+	const SNowPlayingSnapshot &Snapshot = m_pImpl->m_Snapshot;
+	const int64_t Now = time_get();
+	if(Snapshot.m_Volume < 0.0f && Now >= m_VolumeHoldUntil)
+		View.h -= 24.0f; // no volume row
+
+	View.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.5f), IGraphics::CORNER_ALL, 7.5f);
+	View.Margin(8.0f, &View);
+
+	// the track and its time
+	CUIRect Row, TimeLabel;
+	View.HSplitTop(16.0f, &Row, &View);
+	const int64_t Duration = Snapshot.m_DurationMs;
+	const bool Dragging = Ui()->CheckActiveItem(&m_SeekSliderId);
+	const int64_t Position = Dragging && m_SeekDragValue >= 0.0f ? (int64_t)(m_SeekDragValue * Duration) : m_pImpl->DisplayPositionMs();
+	char aPos[32], aDur[32], aTime[80];
+	FormatTrackTime(Position, aPos, sizeof(aPos));
+	FormatTrackTime(Duration, aDur, sizeof(aDur));
+	if(Duration > 0)
+		str_format(aTime, sizeof(aTime), "%s / %s", aPos, aDur);
+	else
+		str_copy(aTime, aPos);
+	Row.VSplitRight(std::max(80.0f, TextRender()->TextWidth(12.0f, aTime) + 6.0f), &Row, &TimeLabel);
+	Ui()->DoLabel(&TimeLabel, aTime, 12.0f, TEXTALIGN_MR);
+	std::string Track = Snapshot.m_Title.empty() ? std::string(Localize("No media")) : Snapshot.m_Title;
+	if(!Snapshot.m_Artist.empty())
+		Track += " — " + Snapshot.m_Artist;
+	SLabelProperties Props;
+	Props.m_MaxWidth = Row.w;
+	Props.m_EllipsisAtEnd = true;
+	Ui()->DoLabel(&Row, Track.c_str(), 13.0f, TEXTALIGN_ML, Props);
+
+	// previous / play / next and the time slider
+	View.HSplitTop(6.0f, nullptr, &View);
+	View.HSplitTop(22.0f, &Row, &View);
+	const char *apIcons[3] = {FontIcon::BACKWARD_STEP, Snapshot.m_PlaybackState == EMusicPlaybackState::PLAYING ? FontIcon::PAUSE : FontIcon::PLAY, FontIcon::FORWARD_STEP};
+	const bool aEnabled[3] = {Snapshot.m_CanPrev, Snapshot.m_CanPlayPause, Snapshot.m_CanNext};
+	const EProviderCommand aCommands[3] = {EProviderCommand::PREVIOUS, EProviderCommand::PLAY_PAUSE, EProviderCommand::NEXT};
+	for(int i = 0; i < 3; ++i)
+	{
+		CUIRect Button;
+		Row.VSplitLeft(26.0f, &Button, &Row);
+		Row.VSplitLeft(4.0f, nullptr, &Row);
+		static CButtonContainer s_aButtons[3];
+		if(Ui()->DoButton_FontIcon(&s_aButtons[i], apIcons[i], 0, &Button, BUTTONFLAG_LEFT, IGraphics::CORNER_ALL, aEnabled[i]) && aEnabled[i])
+			m_pImpl->m_pProviderThread->SendCommand(aCommands[i]);
+	}
+	Row.VSplitLeft(6.0f, nullptr, &Row);
+	CUIRect Slider;
+	Row.HMargin(4.0f, &Slider);
+	if(Snapshot.m_CanSeek && Duration > 0)
+	{
+		const float Current = Dragging && m_SeekDragValue >= 0.0f ? m_SeekDragValue : std::clamp((float)Position / (float)Duration, 0.0f, 1.0f);
+		const float NewValue = Ui()->DoScrollbarH(&m_SeekSliderId, &Slider, Current);
+		if(Ui()->CheckActiveItem(&m_SeekSliderId))
+			m_SeekDragValue = NewValue; // seek on release, not on every move
+		else if(m_SeekDragValue >= 0.0f)
+		{
+			const int64_t Target = (int64_t)(m_SeekDragValue * Duration);
+			m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::SEEK, Target);
+			m_pImpl->BeginSeek(Target, Now);
+			m_SeekDragValue = -1.0f;
+		}
+	}
+	else
+	{
+		// the app does not allow seeking: only the progress
+		Slider.HMargin(Slider.h / 2.0f - 2.0f, &Slider);
+		Slider.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.15f), IGraphics::CORNER_ALL, 2.0f);
+		if(Duration > 0)
+		{
+			CUIRect Done = Slider;
+			Done.w *= std::clamp((float)Position / (float)Duration, 0.0f, 1.0f);
+			Done.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.6f), IGraphics::CORNER_ALL, 2.0f);
+		}
+	}
+
+	// the volume of the app that plays (unknown: no slider)
+	const float AppVolume = Now < m_VolumeHoldUntil ? m_ShownVolume : Snapshot.m_Volume;
+	if(AppVolume >= 0.0f)
+	{
+		View.HSplitTop(6.0f, nullptr, &View);
+		View.HSplitTop(18.0f, &Row, &View);
+		CUIRect Icon, VolumeLabel;
+		Row.VSplitLeft(26.0f, &Icon, &Row);
+		Row.VSplitRight(44.0f, &Row, &VolumeLabel);
+		TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+		Ui()->DoLabel(&Icon, FontIcon::HEADPHONES, 12.0f, TEXTALIGN_MC);
+		TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+		Row.VSplitLeft(36.0f, nullptr, &Row);
+		CUIRect VolumeSlider;
+		Row.HMargin(2.0f, &VolumeSlider);
+		const float NewVolume = Ui()->DoScrollbarH(&m_VolumeSliderId, &VolumeSlider, AppVolume);
+		if(Ui()->CheckActiveItem(&m_VolumeSliderId) && absolute(NewVolume - AppVolume) > 0.001f)
+		{
+			m_ShownVolume = NewVolume;
+			m_VolumeHoldUntil = Now + time_freq(); // until the app reports it
+			if(Now - m_LastVolumeSend > time_freq() / 20)
+			{
+				m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::VOLUME, (int64_t)std::round(NewVolume * 1000.0f));
+				m_LastVolumeSend = Now;
+			}
+		}
+		else if(!Ui()->CheckActiveItem(&m_VolumeSliderId) && m_VolumeHoldUntil > Now && m_LastVolumeSend != 0)
+		{
+			// the last value of a drag
+			m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::VOLUME, (int64_t)std::round(m_ShownVolume * 1000.0f));
+			m_LastVolumeSend = 0;
+		}
+		char aVolume[16];
+		str_format(aVolume, sizeof(aVolume), "%d%%", (int)std::round((Now < m_VolumeHoldUntil ? m_ShownVolume : AppVolume) * 100.0f));
+		Ui()->DoLabel(&VolumeLabel, aVolume, 12.0f, TEXTALIGN_MR);
+	}
+	return true;
 }

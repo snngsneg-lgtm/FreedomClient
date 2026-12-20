@@ -1,6 +1,7 @@
 #include "menus.h"
 
 #include <base/str.h>
+#include <base/time.h>
 #include <engine/font_icons.h>
 #include <engine/shared/config.h>
 #include <engine/storage.h>
@@ -13,6 +14,7 @@
 #include <game/localization.h>
 
 #include <algorithm>
+#include <ctime>
 #include <array>
 #include <string>
 #include <unordered_map>
@@ -1055,6 +1057,15 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		EndFreedomSection(s_LeftColumn, Left, StartY);
 	}
 
+	// Music player (BestClient)
+	{
+		const float StartY = Left.y;
+		Left.HSplitTop(28.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, FreedomText("Музыкальный плеер", "Music Player"), 20.0f, TEXTALIGN_ML);
+		RenderFreedomMusicPlayerSettings(Left, LineSize);
+		EndFreedomSection(s_LeftColumn, Left, StartY);
+	}
+
 	// ---------------- Right column ----------------
 
 	// Menu look
@@ -1101,15 +1112,6 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		DoLine_ColorPicker(&s_HammerRadiusColor, 25.0f, 13.0f, 0.0f, &Row, FreedomText("Цвет", "Color"), &g_Config.m_FcHammerRadiusColor, ColorRGBA(1.0f, 0.35f, 0.25f, 1.0f), false, nullptr, true);
 		Right.HSplitTop(24.0f, &Row, &Right);
 		Ui()->DoScrollbarOption(&g_Config.m_FcHammerRadiusAlpha, &g_Config.m_FcHammerRadiusAlpha, &Row, FreedomText("Прозрачность", "Opacity"), 0, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
-		EndFreedomSection(s_RightColumn, Right, StartY);
-	}
-
-	// Music player (BestClient)
-	{
-		const float StartY = Right.y;
-		Right.HSplitTop(28.0f, &Label, &Right);
-		Ui()->DoLabel(&Label, FreedomText("Музыкальный плеер", "Music Player"), 20.0f, TEXTALIGN_ML);
-		RenderFreedomMusicPlayerSettings(Right, LineSize);
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
 
@@ -1185,14 +1187,181 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		}
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
+	// Invisible hook: no hook chain and no hook head
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Хук", "Hook"), 20.0f, TEXTALIGN_ML);
+		Right.HSplitTop(LineSize, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcInvisibleHook, FreedomText("Невидимый хук", "Invisible hook"), &g_Config.m_FcInvisibleHook, &Row, LineSize);
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
+
+	// Anti-ignore: a red "!" above your tee when someone mentions you in the chat
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Анти-игнор", "Anti-Ignore"), 20.0f, TEXTALIGN_ML);
+		Right.HSplitTop(LineSize, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcAntiIgnore, FreedomText("Красный «!» над тобой, когда тебя отмечают в чате", "A red \"!\" above you when you are mentioned in the chat"), &g_Config.m_FcAntiIgnore, &Row, LineSize);
+		if(g_Config.m_FcAntiIgnore)
+		{
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcAntiIgnoreTime, &g_Config.m_FcAntiIgnoreTime, &Row, FreedomText("Время", "Time"), 1, 15, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
+		}
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
+
+	// Falling stuff: snow, leaves, bottles that land on the blocks
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Осадки", "Falling Stuff"), 20.0f, TEXTALIGN_ML);
+		Right.HSplitTop(LineSize, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcFx, FreedomText("Включить осадки", "Enable falling stuff"), &g_Config.m_FcFx, &Row, LineSize);
+		if(g_Config.m_FcFx)
+		{
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			Right.HSplitTop(22.0f, &Row, &Right);
+			static CButtonContainer s_aFxTypeButtons[4];
+			const char *apTypes[4] = {FreedomText("Снег", "Snow"), FreedomText("Листья", "Leaves"), "Absolut", FreedomText("Всё", "All")};
+			const float TypeW = (Row.w - 3 * 4.0f) / 4.0f;
+			for(int i = 0; i < 4; ++i)
+			{
+				CUIRect TypeButton;
+				Row.VSplitLeft(TypeW, &TypeButton, &Row);
+				Row.VSplitLeft(4.0f, nullptr, &Row);
+				if(DoButton_Menu(&s_aFxTypeButtons[i], apTypes[i], g_Config.m_FcFxType == i, &TypeButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+					g_Config.m_FcFxType = i;
+			}
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcFxAmount, &g_Config.m_FcFxAmount, &Row, FreedomText("Количество", "Amount"), 10, 300, &CUi::ms_LinearScrollbarScale, 0, "%");
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcFxLieTime, &g_Config.m_FcFxLieTime, &Row, FreedomText("Лежат на блоках", "Lie on the blocks"), 1, 20, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
+		}
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
 	s_LeftColumn.m_ScrollRegion.End(); // the one scroll region of both columns
 }
 
 /*****************
  * Tools tab     *
  *****************/
+// Freedom: the runs of the run statistics: search (map or player) and sort by date
+void CMenus::RenderFreedomRunsHistory(CUIRect MainView)
+{
+	const std::vector<CRunStats::SRun> &vRuns = GameClient()->m_RunStats.History();
+	static CLineInputBuffered<64> s_SearchInput;
+	static int64_t s_ClearArmedTime = 0; // "clear all" asks for a second press
+
+	CUIRect TopBar, Back, Search, Clear, List;
+	MainView.HSplitTop(26.0f, &TopBar, &List);
+	List.HSplitTop(8.0f, nullptr, &List);
+	TopBar.VSplitLeft(110.0f, &Back, &TopBar);
+	TopBar.VSplitLeft(10.0f, nullptr, &TopBar);
+	TopBar.VSplitRight(170.0f, &Search, &Clear);
+	Search.VSplitRight(10.0f, &Search, nullptr);
+	static CButtonContainer s_BackButton;
+	if(DoButton_Menu(&s_BackButton, FreedomText("← Назад", "← Back"), 0, &Back, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f) || Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+		m_FreedomRunsView = false;
+	s_SearchInput.SetEmptyText(FreedomText("Поиск: карта или ник", "Search: map or name"));
+	Ui()->DoEditBox(&s_SearchInput, &Search, 13.0f);
+	const bool ClearArmed = s_ClearArmedTime != 0 && time_get() - s_ClearArmedTime < time_freq() * 3;
+	static CButtonContainer s_ClearButton;
+	if(DoButton_Menu(&s_ClearButton, ClearArmed ? FreedomText("Точно очистить?", "Really clear?") : FreedomText("Очистить все", "Clear all"), 0, &Clear, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ClearArmed ? ColorRGBA(0.8f, 0.2f, 0.2f, 0.6f) : ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)) && !vRuns.empty())
+	{
+		if(ClearArmed)
+		{
+			GameClient()->m_RunStats.ClearHistory();
+			s_ClearArmedTime = 0;
+			return;
+		}
+		s_ClearArmedTime = time_get();
+	}
+
+	// the runs that match, the newest first
+	std::vector<size_t> vShown;
+	const char *pSearch = s_SearchInput.GetString();
+	for(size_t i = 0; i < vRuns.size(); ++i)
+	{
+		const CRunStats::SRun &Run = vRuns[i];
+		bool Match = pSearch[0] == '\0' || str_find_nocase(Run.m_Map.c_str(), pSearch);
+		for(const CRunStats::SPlayer &Player : Run.m_vPlayers)
+			Match = Match || str_find_nocase(Player.m_Name.c_str(), pSearch);
+		if(Match)
+			vShown.push_back(i);
+	}
+	std::stable_sort(vShown.begin(), vShown.end(), [&](size_t A, size_t B) { return vRuns[A].m_StartTime > vRuns[B].m_StartTime; });
+
+	if(vShown.empty())
+	{
+		Ui()->DoLabel(&List, vRuns.empty() ? FreedomText("Забегов пока нет: они записываются, пока включена статистика забега", "No runs yet: they are kept while the run statistics are on") : FreedomText("Ничего не найдено", "Nothing found"), 14.0f, TEXTALIGN_MC);
+		return;
+	}
+
+	static CScrollRegion s_ScrollRegion;
+	CScrollRegionParams ScrollParams;
+	ScrollParams.m_ScrollUnit = 60.0f;
+	s_ScrollRegion.Begin(&List, &ScrollParams);
+	char aBuf[512];
+	static std::vector<CButtonContainer> s_vDeleteButtons;
+	if(s_vDeleteButtons.size() < vRuns.size())
+		s_vDeleteButtons.resize(vRuns.size() + 64);
+	size_t DeleteIndex = (size_t)-1;
+	for(size_t RunIndex : vShown)
+	{
+		const CRunStats::SRun *pRun = &vRuns[RunIndex];
+		const float CardH = 26.0f + 18.0f * (float)std::max<size_t>(1, pRun->m_vPlayers.size());
+		CUIRect Card;
+		List.HSplitTop(CardH, &Card, &List);
+		List.HSplitTop(6.0f, nullptr, &List);
+		if(!s_ScrollRegion.AddRect(Card))
+			continue;
+		Card.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f), IGraphics::CORNER_ALL, 8.0f);
+		Card.Margin(6.0f, &Card);
+		// the cross deletes this run
+		CUIRect Cross = {Card.x + Card.w - 20.0f, Card.y, 20.0f, 20.0f};
+		Card.w -= 24.0f;
+		if(Ui()->DoButton_FontIcon(&s_vDeleteButtons[RunIndex], FontIcon::XMARK, 0, &Cross, BUTTONFLAG_LEFT))
+			DeleteIndex = RunIndex;
+
+		// date, map, length, how it ended
+		char aDate[64] = "";
+		const time_t Time = (time_t)pRun->m_StartTime;
+		if(const std::tm *pTime = std::localtime(&Time))
+			std::strftime(aDate, sizeof(aDate), "%d.%m.%Y %H:%M", pTime);
+		const int Seconds = pRun->m_DurationMs / 1000;
+		str_format(aBuf, sizeof(aBuf), "%s  ·  %s  ·  %02d:%02d  ·  %s", aDate, pRun->m_Map.c_str(), Seconds / 60, Seconds % 60, pRun->m_Finished ? FreedomText("финиш", "finish") : FreedomText("ресет", "reset"));
+		CUIRect Line;
+		Card.HSplitTop(20.0f, &Line, &Card);
+		TextRender()->TextColor(pRun->m_Finished ? ColorRGBA(0.55f, 1.0f, 0.6f, 1.0f) : TextRender()->DefaultTextColor());
+		Ui()->DoLabel(&Line, aBuf, 13.0f, TEXTALIGN_ML, {.m_MaxWidth = Line.w, .m_EllipsisAtEnd = true});
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+
+		// every player: saves, aleds, freezes
+		for(const CRunStats::SPlayer &Player : pRun->m_vPlayers)
+		{
+			Card.HSplitTop(18.0f, &Line, &Card);
+			CUIRect Name, Values;
+			Line.VSplitLeft(Line.w * 0.45f, &Name, &Values);
+			Ui()->DoLabel(&Name, Player.m_Name.c_str(), 12.0f, TEXTALIGN_ML, {.m_MaxWidth = Name.w, .m_EllipsisAtEnd = true});
+			str_format(aBuf, sizeof(aBuf), FreedomText("сейвы %d   аледы %d   фризы %d", "saves %d   aleds %d   freezes %d"), Player.m_Saves, Player.m_Aleds, Player.m_Freezes);
+			Ui()->DoLabel(&Values, aBuf, 12.0f, TEXTALIGN_ML);
+		}
+	}
+	s_ScrollRegion.End();
+	if(DeleteIndex != (size_t)-1)
+		GameClient()->m_RunStats.DeleteRun(DeleteIndex);
+}
+
 void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 {
+	if(m_FreedomRunsView)
+	{
+		RenderFreedomRunsHistory(MainView);
+		return;
+	}
 	static SFreedomColumn s_LeftColumn, s_RightColumn;
 	CUIRect LeftColumn, RightColumn, Label, Row, Button;
 	const float LineSize = 24.0f;
@@ -1202,6 +1371,47 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 	(void)RightColumn;
 
 	// ---------------- Left column ----------------
+
+	// Run statistics: saves, aleds and freezes of every player of the team, the runs
+	{
+		const float StartY = Left.y;
+		Left.HSplitTop(28.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, FreedomText("Статистика забега", "Run Statistics"), 20.0f, TEXTALIGN_ML);
+		Left.HSplitTop(LineSize, &Row, &Left);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcRunStats, FreedomText("Считать сейвы, аледы и фризы команды", "Count the team's saves, aleds and freezes"), &g_Config.m_FcRunStats, &Row, LineSize);
+		Left.HSplitTop(6.0f, nullptr, &Left);
+		Left.HSplitTop(22.0f, &Row, &Left);
+		char aRuns[64];
+		str_format(aRuns, sizeof(aRuns), FreedomText("История забегов (%d)", "Run history (%d)"), (int)GameClient()->m_RunStats.History().size());
+		static CButtonContainer s_RunsButton;
+		if(DoButton_Menu(&s_RunsButton, aRuns, 0, &Row, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f))
+			m_FreedomRunsView = true;
+		EndFreedomSection(s_LeftColumn, Left, StartY);
+	}
+
+	// Titles above the players: from the run statistics of each Freedom Client player
+	{
+		const float StartY = Left.y;
+		Left.HSplitTop(28.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, FreedomText("Титулы", "Titles"), 20.0f, TEXTALIGN_ML);
+		Left.HSplitTop(LineSize, &Row, &Left);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcTitles, FreedomText("Титулы над игроками", "Titles above the players"), &g_Config.m_FcTitles, &Row, LineSize);
+		if(g_Config.m_FcTitles)
+		{
+			Left.HSplitTop(LineSize, &Row, &Left);
+			Ui()->DoScrollbarOption(&g_Config.m_FcTitlesSize, &g_Config.m_FcTitlesSize, &Row, FreedomText("Размер", "Size"), 40, 200, &CUi::ms_LinearScrollbarScale, 0, "%");
+		}
+		const bool Russian = str_find_nocase(g_Config.m_ClLanguagefile, "russian") != nullptr;
+		char aOwn[256];
+		str_format(aOwn, sizeof(aOwn), FreedomText("Твой титул: %s (сейвы %d, аледы %d, забеги %d)", "Your title: %s (saves %d, aleds %d, runs %d)"), CRunStats::TitleName(GameClient()->m_RunStats.OwnTitle(), Russian), g_Config.m_FcStatsSaves, g_Config.m_FcStatsAleds, g_Config.m_FcStatsRuns);
+		Left.HSplitTop(18.0f, &Label, &Left);
+		TextRender()->TextColor(CRunStats::TitleColor(GameClient()->m_RunStats.OwnTitle()));
+		Ui()->DoLabel(&Label, aOwn, 11.0f, TEXTALIGN_ML, {.m_MaxWidth = Label.w});
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		Left.HSplitTop(16.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, FreedomText("Нуб → Новичок → Игрок → Опытный → Про → Мастер → Хакер", "Noob → Rookie → Player → Skilled → Pro → Master → Hacker"), 10.0f, TEXTALIGN_ML, {.m_MaxWidth = Label.w});
+		EndFreedomSection(s_LeftColumn, Left, StartY);
+	}
 
 	// Twitch chat
 	{
@@ -1461,23 +1671,6 @@ void CMenus::RenderFreedomMusicPlayerSettings(CUIRect &View, float LineSize)
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcMusicPlayerShowLyrics, FreedomText("Показывать текст песни", "Show lyrics"), &g_Config.m_BcMusicPlayerShowLyrics, &Row, LineSize);
 	if(g_Config.m_BcMusicPlayerShowLyrics)
 	{
-		// Spicy Lyrics (word-synced lyrics) with the built-in key; LRCLIB is used when it has nothing
-		View.HSplitTop(LineSize, &Row, &View);
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcSpicyLyrics, FreedomText("Тексты из Spicy Lyrics (по словам)", "Lyrics from Spicy Lyrics (word by word)"), &g_Config.m_FcSpicyLyrics, &Row, LineSize);
-		if(g_Config.m_FcSpicyLyrics)
-		{
-			View.HSplitTop(20.0f, &Label, &View);
-			Ui()->DoLabel(&Label, FreedomText("Свой ключ (необязательно, пусто: встроенный):", "Own key (optional, empty: built-in):"), 12.0f, TEXTALIGN_ML);
-			View.HSplitTop(LineSize, &Row, &View);
-			Row.VSplitRight(110.0f, &Row, &Button);
-			Row.VSplitRight(5.0f, &Row, nullptr);
-			static CLineInput s_SpicyKey(g_Config.m_FcSpicyLyricsKey, sizeof(g_Config.m_FcSpicyLyricsKey));
-			s_SpicyKey.SetHidden(true);
-			Ui()->DoEditBox(&s_SpicyKey, &Row, 12.0f);
-			static CButtonContainer s_SpicyKeyButton;
-			if(DoButton_Menu(&s_SpicyKeyButton, FreedomText("Получить ключ", "Get a key"), 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f))
-				Client()->ViewLink("https://developers.spicylyrics.org/docs");
-		}
 	}
 	View.HSplitTop(LineSize, &Row, &View);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcMusicPlayerShowCurrentTime, FreedomText("Показывать время трека", "Show current time"), &g_Config.m_BcMusicPlayerShowCurrentTime, &Row, LineSize);

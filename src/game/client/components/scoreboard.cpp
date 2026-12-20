@@ -1158,6 +1158,7 @@ void CScoreboard::OnRender()
 		RenderMouseHint(MouseHint);
 	}
 
+
 	RenderRecordingNotification((Screen.w / 7) * 4 + 10);
 
 	if(!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive())

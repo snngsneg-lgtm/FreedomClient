@@ -68,6 +68,7 @@ namespace
 		case HudLayout::MODULE_KEYSTROKES_KEYBOARD: return "Клавиатура";
 		case HudLayout::MODULE_KEYSTROKES_MOUSE: return "Мышка";
 		case HudLayout::MODULE_MINIMAP: return "Миникарта";
+		case HudLayout::MODULE_RUN_STATS: return "Статистика забега";
 		default: return HudLayout::Name(Module);
 		}
 	}
@@ -580,6 +581,10 @@ CHudEditor::SModuleVisual CHudEditor::GetModuleVisual(HudLayout::EModule Module)
 		Visual.m_Rect = GameClient()->m_Minimap.GetHudEditorRect();
 		Visual.m_Rounding = 4.0f;
 		break;
+	case HudLayout::MODULE_RUN_STATS:
+		Visual.m_Rect = GameClient()->m_RunStats.GetHudEditorRect();
+		Visual.m_Rounding = 3.0f;
+		break;
 	default:
 		Visual.m_Rect = GetFallbackModuleRect(Module);
 		Visual.m_Rounding = 4.0f;
@@ -626,6 +631,8 @@ void CHudEditor::CollectModuleVisuals(SModuleVisual *pOut, int &Count) const
 		AddModule(HudLayout::MODULE_KEYSTROKES_MOUSE);
 	if(g_Config.m_BcMinimap && g_Config.m_BcMinimapHud)
 		AddModule(HudLayout::MODULE_MINIMAP);
+	if(g_Config.m_FcRunStats)
+		AddModule(HudLayout::MODULE_RUN_STATS);
 }
 
 HudLayout::EModule CHudEditor::HitTestModule(vec2 MousePos) const
@@ -1223,6 +1230,8 @@ void CHudEditor::RenderOverlay(vec2 MousePos)
 	GameClient()->m_Keystrokes.RenderKeyboardPreview();
 	GameClient()->m_Keystrokes.RenderMousePreview();
 	GameClient()->m_Minimap.RenderEditorPreview();
+	if(g_Config.m_FcRunStats)
+		GameClient()->m_RunStats.RenderPreview();
 
 	Graphics()->MapScreenToSize(Width, Height);
 

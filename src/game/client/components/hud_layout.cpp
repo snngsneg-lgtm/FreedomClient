@@ -48,6 +48,7 @@ static const SModuleLayout gs_aModuleLayouts[MODULE_COUNT] = {
 	{250.0f, 258.0f, 100, 0, true, true, 0x66000000U, 100},
 	{200.0f, 168.0f, 100, 0, true, true, 0xE6000033U, 100},
 	{0.0f, 0.0f, 100, 0, true, true, 0x66000000U, 100}, // bestclient: minimap (default position is resolved by the minimap)
+	{5.0f, 95.0f, 100, 0, true, true, 0x40000000U, 100}, // Freedom: run statistics (see-through)
 };
 
 static const char *gs_apModuleIds[MODULE_COUNT] = {
@@ -76,6 +77,7 @@ static const char *gs_apModuleIds[MODULE_COUNT] = {
 	"swap_timer",
 	"edge_info",
 	"minimap", // bestclient
+	"run_stats", // Freedom
 };
 
 static const char *gs_apModuleNames[MODULE_COUNT] = {
@@ -104,6 +106,7 @@ static const char *gs_apModuleNames[MODULE_COUNT] = {
 	"Swap timer",
 	"Edge Info",
 	"Minimap", // bestclient
+	"Run Stats", // Freedom
 };
 
 static SModuleLayout gs_aRuntimeModuleLayouts[MODULE_COUNT];
@@ -469,6 +472,7 @@ bool IsEditorModule(EModule Module)
 	case MODULE_KEYSTROKES_KEYBOARD:
 	case MODULE_KEYSTROKES_MOUSE:
 	case MODULE_MINIMAP: // bestclient
+	case MODULE_RUN_STATS: // Freedom
 		return true;
 	default:
 		return false;

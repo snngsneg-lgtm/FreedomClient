@@ -284,14 +284,21 @@ void CGraphics_Threaded::LinesBatchDraw(CLineItemBatch *pBatch, const CLineItem 
 IGraphics::CTextureHandle CGraphics_Threaded::FindFreeTextureIndex()
 {
 	const size_t CurSize = m_vTextureIndices.size();
+	if(CurSize == 0)
+		return IGraphics::CTextureHandle();
 	if(m_FirstFreeTexture == CurSize)
 	{
-		m_vTextureIndices.resize(CurSize * 2);
+		const size_t NewSize = CurSize * 2;
+		if(NewSize <= CurSize)
+			return IGraphics::CTextureHandle();
+		m_vTextureIndices.resize(NewSize);
 		for(size_t i = 0; i < CurSize; ++i)
-			m_vTextureIndices[CurSize + i] = CurSize + i + 1;
+			m_vTextureIndices[CurSize + i] = (int)(CurSize + i + 1);
 	}
+	if(m_FirstFreeTexture >= m_vTextureIndices.size())
+		return IGraphics::CTextureHandle();
 	const size_t Tex = m_FirstFreeTexture;
-	m_FirstFreeTexture = m_vTextureIndices[Tex];
+	m_FirstFreeTexture = (size_t)m_vTextureIndices[Tex];
 	m_vTextureIndices[Tex] = -1;
 	return CreateTextureHandle(Tex);
 }
@@ -410,6 +417,19 @@ static CCommandBuffer::SCommand_Texture_Create LoadTextureCreateCommand(int Text
 	return Cmd;
 }
 
+void CGraphics_Threaded::RememberTextureName(int Id, const char *pName)
+{
+	if(Id < 0)
+		return;
+	if((size_t)Id >= m_vTextureNames.size())
+	{
+		m_vTextureNames.resize(Id + 64);
+		m_vStaleReported.resize(Id + 64, false);
+	}
+	m_vTextureNames[Id] = pName ? pName : "(no name)";
+	m_vStaleReported[Id] = false;
+}
+
 IGraphics::CTextureHandle CGraphics_Threaded::LoadTextureRaw(const CImageInfo &Image, int Flags, const char *pTexName)
 {
 	LoadTextureAddWarning(Image.m_Width, Image.m_Height, Flags, pTexName);
@@ -418,6 +438,7 @@ IGraphics::CTextureHandle CGraphics_Threaded::LoadTextureRaw(const CImageInfo &I
 		return IGraphics::CTextureHandle();
 
 	IGraphics::CTextureHandle TextureHandle = FindFreeTextureIndex();
+	RememberTextureName(TextureHandle.Id(), pTexName);
 	CCommandBuffer::SCommand_Texture_Create Cmd = LoadTextureCreateCommand(TextureHandle.Id(), Image.m_Width, Image.m_Height, Flags);
 
 	// Copy texture data and convert if necessary
@@ -449,6 +470,7 @@ IGraphics::CTextureHandle CGraphics_Threaded::LoadTextureRawMove(CImageInfo &Ima
 		return IGraphics::CTextureHandle();
 
 	IGraphics::CTextureHandle TextureHandle = FindFreeTextureIndex();
+	RememberTextureName(TextureHandle.Id(), pTexName);
 	CCommandBuffer::SCommand_Texture_Create Cmd = LoadTextureCreateCommand(TextureHandle.Id(), Image.m_Width, Image.m_Height, Flags);
 	Cmd.m_pData = Image.m_pData;
 	Image.m_pData = nullptr;
@@ -731,8 +753,25 @@ void CGraphics_Threaded::ScreenshotDirect(bool *pSwapped)
 void CGraphics_Threaded::TextureSet(CTextureHandle TextureId)
 {
 	dbg_assert(m_Drawing == EDrawing::NONE, "called Graphics()->TextureSet within begin");
-	dbg_assert(!TextureId.IsValid() || m_vTextureIndices[TextureId.Id()] == -1, "Texture handle was not invalid, but also did not correlate to an existing texture.");
-	m_State.m_Texture = TextureId.Id();
+	if(TextureId.IsValid() &&
+		((size_t)TextureId.Id() >= m_vTextureIndices.size() ||
+			m_vTextureIndices[TextureId.Id()] != -1))
+	{
+		const int SlotState = (size_t)TextureId.Id() < m_vTextureIndices.size() ? m_vTextureIndices[TextureId.Id()] : -1;
+		const size_t Id = (size_t)TextureId.Id();
+		if(Id < m_vStaleReported.size() ? !m_vStaleReported[Id] : !m_InvalidTextureHandleReported)
+		{
+			// which texture it was: the slot remembers the name it was last loaded with
+			log_warn("graphics", "Ignoring stale texture handle %d (slot state %d, was '%s')", TextureId.Id(), SlotState, Id < m_vTextureNames.size() ? m_vTextureNames[Id].c_str() : "?");
+			if(Id < m_vStaleReported.size())
+				m_vStaleReported[Id] = true;
+			else
+				m_InvalidTextureHandleReported = true;
+		}
+		m_State.m_Texture = m_NullTexture.Id();
+	}
+	else
+		m_State.m_Texture = TextureId.Id();
 }
 
 void CGraphics_Threaded::Clear(float r, float g, float b, bool ForceClearNow)

@@ -6,6 +6,8 @@
 
 #include <engine/font_icons.h>
 #include <engine/graphics.h>
+#include <engine/http.h>
+#include <engine/shared/json.h>
 #include <engine/keys.h>
 #include <engine/shared/config.h>
 #include <engine/textrender.h>
@@ -967,6 +969,11 @@ void CMenus::RenderEyesPresets(CUIRect MainView, const CTeeRenderInfo &OwnSkinIn
 		Editor.m_PresetsStatusTime = Now;
 		Editor.m_PresetsStatusError = Error;
 	};
+	// Freedom: requests of the 8 character codes (Freedom Client service)
+	static std::shared_ptr<IHttpRequest> s_pShareRequest;
+	static std::shared_ptr<IHttpRequest> s_pFetchRequest;
+	static std::string s_ShareCode; // the preset's code when the upload started
+	static char s_aFetchCode[16] = "";
 	// a preset as one line of text in the clipboard, to send to others
 	const auto ExportToClipboard = [&](int Index) {
 		const std::string Text = Eyes.ExportPreset(Index);
@@ -977,6 +984,20 @@ void CMenus::RenderEyesPresets(CUIRect MainView, const CTeeRenderInfo &OwnSkinIn
 		}
 		Input()->SetClipboardText(Text.c_str());
 		const CCustomEyes::SPreset &Preset = Eyes.Presets()[Index];
+		char aUrl[512];
+		if(GameClient()->m_FreedomService.Url("/v1/eyes", aUrl, sizeof(aUrl)) && !s_pShareRequest)
+		{
+			// the short code comes from the service, the long line stays in the clipboard until then
+			s_ShareCode = Preset.m_aCode;
+			s_pShareRequest = HttpPost(aUrl, reinterpret_cast<const unsigned char *>(Text.data()), Text.size());
+			s_pShareRequest->HeaderString("Content-Type", "text/plain; charset=utf-8");
+			s_pShareRequest->Timeout(CTimeout{10000, 0, 500, 10});
+			s_pShareRequest->LogProgress(HTTPLOG::FAILURE);
+			s_pShareRequest->FailOnErrorStatus(false);
+			Http()->Run(s_pShareRequest);
+			SetStatus(false, EyesText("Получаю код пресета...", "Getting the preset code..."));
+			return;
+		}
 		char aMessage[256];
 		str_format(aMessage, sizeof(aMessage), EyesText("Скопировано: %s (%s). Отправь эту строку, у друга: «Импорт»", "Copied: %s (%s). Send this line, your friend presses \"Import\""), Preset.m_Name.c_str(), Preset.m_aCode);
 		SetStatus(false, aMessage);
@@ -987,6 +1008,61 @@ void CMenus::RenderEyesPresets(CUIRect MainView, const CTeeRenderInfo &OwnSkinIn
 		EyesEditorPushDesignUndo(); // Undo brings back the eyes from before
 		Eyes.ApplyPreset(Index);
 	};
+
+	// Freedom: 8 character codes through the Freedom Client service: export uploads the preset and
+	// copies its code, import of a code downloads the preset
+	if(s_pShareRequest && s_pShareRequest->Done())
+	{
+		const int Index = Eyes.FindPreset(s_ShareCode.c_str());
+		const char *pCode = nullptr;
+		json_value *pRoot = s_pShareRequest->State() == EHttpState::DONE && s_pShareRequest->StatusCode() == 200 ? s_pShareRequest->ResultJson() : nullptr;
+		if(pRoot)
+		{
+			const json_value *pValue = json_object_get(pRoot, "code");
+			if(pValue->type == json_string && CCustomEyes::IsShareCode(json_string_get(pValue)))
+				pCode = json_string_get(pValue);
+		}
+		if(pCode && Index >= 0)
+		{
+			Eyes.SetPresetCode(Index, pCode);
+			Input()->SetClipboardText(pCode);
+			char aMessage[256];
+			str_format(aMessage, sizeof(aMessage), EyesText("Код пресета %s скопирован: отправь его, у друга «Импорт»", "Preset code %s copied: send it, your friend presses \"Import\""), pCode);
+			SetStatus(false, aMessage);
+		}
+		else
+			SetStatus(true, EyesText("Сервис недоступен: в буфере длинная строка пресета, её тоже можно отправить", "The service is unavailable: the long preset line is in the clipboard, it can be sent too"));
+		if(pRoot)
+			json_value_free(pRoot);
+		s_pShareRequest = nullptr;
+	}
+	if(s_pFetchRequest && s_pFetchRequest->Done())
+	{
+		if(s_pFetchRequest->State() == EHttpState::DONE && s_pFetchRequest->StatusCode() == 200)
+		{
+			unsigned char *pData = nullptr;
+			size_t Size = 0;
+			s_pFetchRequest->Result(&pData, &Size);
+			const std::string Text(reinterpret_cast<const char *>(pData), pData ? Size : 0);
+			int Index = -1;
+			const CCustomEyes::EImportResult Result = Eyes.ImportPreset(Text.c_str(), &Index);
+			if(Result == CCustomEyes::IMPORT_INVALID)
+				SetStatus(true, EyesText("Пресет по этому коду повреждён", "The preset of this code is broken"));
+			else
+			{
+				Eyes.SetPresetCode(Index, s_aFetchCode);
+				PutOn(Index);
+				char aMessage[256];
+				str_format(aMessage, sizeof(aMessage), Result == CCustomEyes::IMPORT_ADDED ? EyesText("Импортировано и надето: %s", "Imported and put on: %s") : EyesText("Этот пресет уже есть, надет: %s", "You have this preset already, put on: %s"), Eyes.Presets()[Index].m_Name.c_str());
+				SetStatus(false, aMessage);
+			}
+		}
+		else if(s_pFetchRequest->StatusCode() == 404)
+			SetStatus(true, EyesText("Нет пресета с таким кодом", "No preset with this code"));
+		else
+			SetStatus(true, EyesText("Сервис недоступен, попробуй позже", "The service is unavailable, try later"));
+		s_pFetchRequest = nullptr;
+	}
 
 	// the top bar: the title | random, import, export, save the current eyes, undo
 	CUIRect TopBar, StatusLine, List, Title, RandomButton, ImportButton, ExportButton, SaveButton, UndoButton;
@@ -1020,11 +1096,38 @@ void CMenus::RenderEyesPresets(CUIRect MainView, const CTeeRenderInfo &OwnSkinIn
 	if(DoButton_Menu(&s_ImportButton, EyesText("Импорт", "Import"), 0, &ImportButton))
 	{
 		const std::string Clipboard = Input()->GetClipboardText();
+		char aTrimmed[64];
+		str_copy(aTrimmed, str_utf8_skip_whitespaces(Clipboard.c_str()));
+		str_utf8_trim_right(aTrimmed);
 		int Index = -1;
-		const CCustomEyes::EImportResult Result = Eyes.ImportPreset(Clipboard.c_str(), &Index);
-		if(Result == CCustomEyes::IMPORT_INVALID)
+		char aUrl[512];
+		char aPath[64];
+		str_format(aPath, sizeof(aPath), "/v1/eyes/%s", aTrimmed);
+		const int ExistingIndex = CCustomEyes::IsShareCode(aTrimmed) ? Eyes.FindPreset(aTrimmed) : -1;
+		const CCustomEyes::EImportResult Result = CCustomEyes::IsShareCode(aTrimmed) ? CCustomEyes::IMPORT_INVALID : Eyes.ImportPreset(Clipboard.c_str(), &Index);
+		if(ExistingIndex >= 0)
 		{
-			SetStatus(true, EyesText("В буфере обмена нет пресета глаз: скопируй строку FCEYES1:... и нажми снова", "No eyes preset in the clipboard: copy the FCEYES1:... line and press again"));
+			PutOn(ExistingIndex);
+			char aMessage[256];
+			str_format(aMessage, sizeof(aMessage), EyesText("Этот пресет уже есть, надет: %s", "You have this preset already, put on: %s"), Eyes.Presets()[ExistingIndex].m_Name.c_str());
+			SetStatus(false, aMessage);
+		}
+		else if(CCustomEyes::IsShareCode(aTrimmed) && GameClient()->m_FreedomService.Url(aPath, aUrl, sizeof(aUrl)))
+		{
+			if(!s_pFetchRequest)
+			{
+				str_copy(s_aFetchCode, aTrimmed);
+				s_pFetchRequest = HttpGet(aUrl);
+				s_pFetchRequest->Timeout(CTimeout{10000, 0, 500, 10});
+				s_pFetchRequest->LogProgress(HTTPLOG::FAILURE);
+				s_pFetchRequest->FailOnErrorStatus(false);
+				Http()->Run(s_pFetchRequest);
+				SetStatus(false, EyesText("Загружаю пресет по коду...", "Loading the preset of the code..."));
+			}
+		}
+		else if(Result == CCustomEyes::IMPORT_INVALID)
+		{
+			SetStatus(true, EyesText("В буфере обмена нет пресета глаз: скопируй код из 8 символов или строку FCEYES1:... и нажми снова", "No eyes preset in the clipboard: copy the 8 character code or the FCEYES1:... line and press again"));
 		}
 		else
 		{
@@ -1034,7 +1137,7 @@ void CMenus::RenderEyesPresets(CUIRect MainView, const CTeeRenderInfo &OwnSkinIn
 			SetStatus(false, aMessage);
 		}
 	}
-	GameClient()->m_Tooltips.DoToolTip(&s_ImportButton, &ImportButton, EyesText("Скопируй строку пресета, которую тебе прислали (FCEYES1:...), и нажми: пресет добавится и наденется", "Copy the preset line you were sent (FCEYES1:...) and press: the preset is added and put on"));
+	GameClient()->m_Tooltips.DoToolTip(&s_ImportButton, &ImportButton, EyesText("Скопируй код пресета (8 символов) или строку FCEYES1:..., которые тебе прислали, и нажми: пресет добавится и наденется", "Copy the preset code (8 characters) or the FCEYES1:... line you were sent and press: the preset is added and put on"));
 
 	static CButtonContainer s_ExportButton;
 	if(DoButton_Menu(&s_ExportButton, EyesText("Экспорт", "Export"), 0, &ExportButton))

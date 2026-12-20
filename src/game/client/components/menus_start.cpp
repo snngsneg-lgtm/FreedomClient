@@ -39,53 +39,6 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		GameClient()->m_Menus.DrawSoftGlow(LogoCenterX, MainView.h * 0.52f, 190.0f, ColorRGBA(1.0f, 1.0f, 1.0f, 0.12f * Breath));
 	}
 
-	// Freedom: black & white koloboks with eagle wings behind the logo, partly covered by the letters
-	// (static, with and without the menu redesign). Texture: data/tclient/FreedomKolobok.png
-	if(!m_KolobokTextureLoaded)
-	{
-		m_KolobokTextureLoaded = true;
-		m_KolobokTexture = Graphics()->LoadTexture("tclient/FreedomKolobok.png", IStorage::TYPE_ALL);
-	}
-	if(m_KolobokTexture.IsValid() && !m_KolobokTexture.IsNullTexture())
-	{
-		// texture layout: the body is centered horizontally and its center is at 65.6 % of the
-		// height; the whole image is 6.125 x 3.625 body radii
-		constexpr float TexW = 6.125f, TexH = 3.625f, AnchorV = 0.656f;
-		struct SKolobok
-		{
-			float m_X, m_Y, m_Radius, m_AngleDeg;
-			bool m_Mirror;
-		};
-		// body center offsets from the logo center (UI units); the big one in the middle above
-		// "eeD" comes last, so it is drawn in front of the wing of its neighbour
-		static constexpr SKolobok s_aKoloboks[] = {
-			{140.0f, -38.0f, 19.0f, 6.0f, false},
-			{-118.0f, 34.0f, 16.0f, 8.0f, true},
-			{114.0f, 34.0f, 16.0f, -8.0f, false},
-			{0.0f, -52.0f, 28.0f, 0.0f, false},
-		};
-		Graphics()->WrapClamp();
-		Graphics()->TextureSet(m_KolobokTexture);
-		Graphics()->QuadsBegin();
-		for(const SKolobok &K : s_aKoloboks)
-		{
-			const float W = TexW * K.m_Radius, H = TexH * K.m_Radius;
-			const float Angle = K.m_AngleDeg * pi / 180.0f;
-			// the quad rotates around its own center, which is above the body center
-			const float OffY = (0.5f - AnchorV) * H;
-			const vec2 Center(LogoCenterX + K.m_X - OffY * std::sin(Angle), MainView.h * 0.52f + K.m_Y + OffY * std::cos(Angle));
-			if(K.m_Mirror)
-				Graphics()->QuadsSetSubset(1.0f, 0.0f, 0.0f, 1.0f);
-			else
-				Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
-			Graphics()->QuadsSetRotation(Angle);
-			const IGraphics::CQuadItem Item(Center.x - W / 2.0f, Center.y - H / 2.0f, W, H);
-			Graphics()->QuadsDrawTL(&Item, 1);
-		}
-		Graphics()->QuadsEnd();
-		Graphics()->WrapNormal();
-	}
-
 	// render logo
 	Graphics()->TextureSet(g_pData->m_aImages[IMAGE_BANNER].m_Id);
 	Graphics()->QuadsBegin();
@@ -103,6 +56,55 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	CUIRect Menu;
 	MainView.VMargin(VMargin, &Menu);
 	Menu.HSplitBottom(25.0f, &Menu, nullptr);
+
+	// Freedom: the update button under quit (GitHub releases): check, update, restart
+	{
+		CUIRect UpdateButton;
+		Menu.HSplitBottom(28.0f, &Menu, &UpdateButton);
+		Menu.HSplitBottom(6.0f, &Menu, nullptr);
+		// smaller than the buttons above, centered under quit
+		UpdateButton.w = 180.0f;
+		UpdateButton.x = MainView.x + MainView.w - 40.0f - 240.0f + (240.0f - UpdateButton.w) / 2.0f;
+		CFreedomUpdater &Updater = GameClient()->m_FreedomUpdater;
+		const bool Russian = str_find_nocase(g_Config.m_ClLanguagefile, "russian") != nullptr;
+		char aLabel[128];
+		switch(Updater.State())
+		{
+		case CFreedomUpdater::CHECKING:
+			str_copy(aLabel, Russian ? "Проверка обновлений..." : "Checking for updates...");
+			break;
+		case CFreedomUpdater::AVAILABLE:
+			str_format(aLabel, sizeof(aLabel), Russian ? "Обновить до %s" : "Update to %s", Updater.LatestVersion());
+			break;
+		case CFreedomUpdater::DOWNLOADING:
+			str_format(aLabel, sizeof(aLabel), Russian ? "Загрузка %d%%" : "Downloading %d%%", (int)(Updater.Progress() * 100.0f));
+			break;
+		case CFreedomUpdater::READY:
+			str_copy(aLabel, Russian ? "Перезапустить" : "Restart");
+			break;
+		case CFreedomUpdater::FAILED:
+			str_copy(aLabel, Russian ? "Ошибка: проверить снова" : "Failed: check again");
+			break;
+		default:
+			str_copy(aLabel, Russian ? "Проверить обновления" : "Check updates");
+			break;
+		}
+		const bool Highlight = Updater.State() == CFreedomUpdater::AVAILABLE || Updater.State() == CFreedomUpdater::READY;
+		static CButtonContainer s_UpdateButton;
+		if(Updater.State() == CFreedomUpdater::DOWNLOADING)
+			Ui()->RenderProgressBar(UpdateButton, Updater.Progress());
+		if(GameClient()->m_Menus.DoButton_Menu(&s_UpdateButton, aLabel, 0, &UpdateButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, Rounding, 0.25f, Highlight ? ColorRGBA(0.2f, 0.6f, 0.25f, 0.55f) : ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
+		{
+			if(Updater.State() == CFreedomUpdater::AVAILABLE)
+				Updater.StartUpdate();
+			else if(Updater.State() == CFreedomUpdater::READY)
+				Client()->Restart();
+			else if(Updater.State() != CFreedomUpdater::DOWNLOADING && Updater.State() != CFreedomUpdater::CHECKING)
+				Updater.Check();
+		}
+		if(Updater.State() == CFreedomUpdater::FAILED)
+			GameClient()->m_Tooltips.DoToolTip(&s_UpdateButton, &UpdateButton, Updater.Error());
+	}
 
 	Menu.HSplitBottom(40.0f, &Menu, &Button);
 	// Freedom: quit button bottom right, aligned with the right button column
@@ -302,6 +304,7 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		Ui()->DoLabel(&VersionUpdate, aBuf, 14.0f, TEXTALIGN_ML, UpdateLabelProps);
 	}
 #endif
+
 
 	if(NewPage != -1)
 	{

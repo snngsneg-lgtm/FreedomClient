@@ -6,7 +6,11 @@ name: Freedom Client build
 on:
   push:
     branches: [main]
+    tags: ['v*'] # a version tag also publishes a GitHub release (the client's updater reads it)
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -70,6 +74,22 @@ jobs:
         cmake --build . --config Release --target package_default
         mkdir artifacts
         mv ${{ matrix.package-file }} artifacts
+
+    - name: Release files
+      if: startsWith(github.ref, 'refs/tags/v')
+      shell: bash
+      run: |
+        cd release
+        # the bare client binary for the updater of the client, next to the packages
+        if [ "${{ matrix.name }}" = "windows" ]; then cp DDNet.exe artifacts/FreedomClient-windows.exe; fi
+        if [ "${{ matrix.name }}" = "linux" ]; then cp DDNet artifacts/FreedomClient-linux; fi
+
+    - name: Publish release
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: release/artifacts/*
+        generate_release_notes: true
 
     - name: Upload
       uses: actions/upload-artifact@v6

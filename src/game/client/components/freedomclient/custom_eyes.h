@@ -111,6 +111,9 @@ public:
 	int AppliedPreset() const { return m_AppliedPreset; }
 	const SCustomEyesRender *PresetRender(int Index);
 	int FindPreset(const char *pCode) const;
+	// Freedom: a preset shared through the service takes the service's code (when no other preset has it)
+	bool SetPresetCode(int Index, const char *pCode);
+	static bool IsShareCode(const char *pText); // 8 letters and digits
 
 	// sharing: "FCEYES1:<code>:<base64 of the compressed eyes>", the whole preset in one line of text
 	std::string ExportPreset(int Index) const;
@@ -135,7 +138,6 @@ private:
 	std::vector<SPreset> m_vPresets;
 	int m_AppliedPreset = -1;
 	IGraphics::CTextureHandle m_aSlotTextures[NUM_SLOTS];
-	IGraphics::CTextureHandle m_aEyeTextures[NUM_SKIN_EYES];
 	SCustomEyesRender m_aRender[2];
 	SCustomEyesRender m_EditorRender;
 	bool m_aDirty[NUM_SLOTS] = {};

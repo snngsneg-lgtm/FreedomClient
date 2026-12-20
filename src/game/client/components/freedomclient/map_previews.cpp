@@ -497,6 +497,7 @@ void CMapPreviews::OnRender()
 				std::copy(Entry.m_pJob->m_vPixels.begin(), Entry.m_pJob->m_vPixels.end(), Image.m_pData);
 				Entry.m_Preview.m_Width = Image.m_Width;
 				Entry.m_Preview.m_Height = Image.m_Height;
+				Graphics()->UnloadTexture(&Entry.m_Preview.m_Texture);
 				Entry.m_Preview.m_Texture = Graphics()->LoadTextureRawMove(Image, 0, "freedom_map_preview");
 				Entry.m_Preview.m_State = STATE_READY;
 			}
@@ -527,6 +528,7 @@ void CMapPreviews::OnRender()
 						ConvertToRgba(Image);
 					Entry.m_Preview.m_Width = Image.m_Width;
 					Entry.m_Preview.m_Height = Image.m_Height;
+					Graphics()->UnloadTexture(&Entry.m_Preview.m_Texture);
 					Entry.m_Preview.m_Texture = Graphics()->LoadTextureRawMove(Image, 0, "freedom_map_preview");
 					Entry.m_Preview.m_Picture = true;
 					Entry.m_Preview.m_State = STATE_READY;
@@ -554,5 +556,6 @@ void CMapPreviews::OnShutdown()
 			Entry.m_pRequest->Abort();
 		if(Entry.m_pJob)
 			Entry.m_pJob->Abort();
+		Graphics()->UnloadTexture(&Entry.m_Preview.m_Texture);
 	}
 }

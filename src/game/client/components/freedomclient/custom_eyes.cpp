@@ -73,13 +73,21 @@ void CCustomEyes::UpdateRender()
 		SCustomEyesRender &Render = m_aRender[Dummy];
 		const bool Active = Dummy == 0 || g_Config.m_FcCustomEyesDummy;
 		for(int SkinEye = 0; SkinEye < NUM_SKIN_EYES; ++SkinEye)
-			Render.m_aTextures[SkinEye] = Active && ShowDrawn ? m_aEyeTextures[SkinEye] : IGraphics::CTextureHandle();
+		{
+			const int Slot = SlotOfSkinEye(SkinEye);
+			Render.m_aTextures[SkinEye] = Active && ShowDrawn ?
+				(m_aSlotTextures[Slot].IsValid() ? m_aSlotTextures[Slot] : m_aSlotTextures[SLOT_NORMAL]) :
+				IGraphics::CTextureHandle();
+		}
 		Render.m_BlinkTexture = Active && ShowDrawn ? m_aSlotTextures[SLOT_BLINK] : IGraphics::CTextureHandle();
 		Render.m_OverSkin = m_Design.m_OverSkin;
 		Render.m_Static = Active && g_Config.m_FcCustomEyesStatic;
 	}
 	for(int SkinEye = 0; SkinEye < NUM_SKIN_EYES; ++SkinEye)
-		m_EditorRender.m_aTextures[SkinEye] = m_aEyeTextures[SkinEye];
+	{
+		const int Slot = SlotOfSkinEye(SkinEye);
+		m_EditorRender.m_aTextures[SkinEye] = m_aSlotTextures[Slot].IsValid() ? m_aSlotTextures[Slot] : m_aSlotTextures[SLOT_NORMAL];
+	}
 	m_EditorRender.m_BlinkTexture = m_aSlotTextures[SLOT_BLINK];
 	m_EditorRender.m_OverSkin = m_Design.m_OverSkin;
 	m_EditorRender.m_Static = g_Config.m_FcCustomEyesStatic;
@@ -142,8 +150,8 @@ void CCustomEyes::RebuildTextures()
 	for(int SkinEye = 0; SkinEye < NUM_SKIN_EYES; ++SkinEye)
 	{
 		const int Slot = SlotOfSkinEye(SkinEye);
-		m_aEyeTextures[SkinEye] = m_aSlotTextures[Slot].IsValid() ? m_aSlotTextures[Slot] : m_aSlotTextures[SLOT_NORMAL];
-		m_AnyDrawn |= m_aEyeTextures[SkinEye].IsValid();
+		const IGraphics::CTextureHandle EyeTexture = m_aSlotTextures[Slot].IsValid() ? m_aSlotTextures[Slot] : m_aSlotTextures[SLOT_NORMAL];
+		m_AnyDrawn |= EyeTexture.IsValid();
 	}
 	m_AnyDrawn |= m_aSlotTextures[SLOT_BLINK].IsValid();
 	UpdateRender();
@@ -311,6 +319,24 @@ void CCustomEyes::MakeUniqueCode(char *pCode) const
 		}
 		pCode[PRESET_CODE_LENGTH] = '\0';
 	} while(FindPreset(pCode) >= 0);
+}
+
+bool CCustomEyes::IsShareCode(const char *pText)
+{
+	return pText != nullptr && IsValidPresetCode(pText);
+}
+
+bool CCustomEyes::SetPresetCode(int Index, const char *pCode)
+{
+	if(Index < 0 || Index >= (int)m_vPresets.size() || !IsValidPresetCode(pCode))
+		return false;
+	if(str_comp(m_vPresets[Index].m_aCode, pCode) == 0)
+		return true;
+	if(FindPreset(pCode) >= 0)
+		return false;
+	str_copy(m_vPresets[Index].m_aCode, pCode);
+	SavePresets();
+	return true;
 }
 
 int CCustomEyes::FindPreset(const char *pCode) const

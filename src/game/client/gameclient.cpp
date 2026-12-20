@@ -126,6 +126,8 @@ void CGameClient::OnConsoleInit()
 					      &m_Skins7,
 					      &m_CustomEyes, // Freedom: before the players, it rebuilds the eye textures
 					      &m_MapPreviews, // Freedom: map previews (loads in the background)
+					      &m_FreedomService, // Freedom: presence of Freedom Client players, eyes preset codes
+					      &m_FreedomUpdater, // Freedom: updates from the GitHub releases
 					      &m_CountryFlags,
 					      &m_MapImages,
 					      &m_Effects, // doesn't render anything, just updates effects
@@ -155,6 +157,7 @@ void CGameClient::OnConsoleInit()
 					      &m_MovingTilesBackground, // TClient
 					      &m_FastPractice, // bestclient
 					      &m_MapLayersForeground,
+					      &m_FallingFx, // Freedom: snow, leaves, bottles on the blocks
 					      &m_MovingTilesForeground, // TClient
 					      &m_Outlines, // TClient
 					      &m_Mumble, // TClient
@@ -172,6 +175,7 @@ void CGameClient::OnConsoleInit()
 					      &m_Hud,
 					      &m_Minimap, // bestclient: small HUD minimap (the full map is drawn right before the menus)
 					      &m_FinishPrediction, // bestclient
+					      &m_RunStats, // Freedom: run statistics (HUD)
 					      &m_MusicPlayer, // bestclient
 					      &m_Keystrokes, // bestclient
 					      &m_Spectator,

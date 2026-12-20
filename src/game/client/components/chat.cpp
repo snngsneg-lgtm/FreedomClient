@@ -253,10 +253,123 @@ void CChat::OnInit()
 	Console()->Chain("cl_chat_width", ConchainChatWidth, this);
 }
 
+vec2 CChat::ChatScreenSize() const
+{
+	return vec2(300.0f * Graphics()->ScreenAspect(), 300.0f);
+}
+
+vec2 CChat::ChatMousePos() const
+{
+	const vec2 WindowSize(std::max(1.0f, (float)Graphics()->WindowWidth()), std::max(1.0f, (float)Graphics()->WindowHeight()));
+	return Ui()->UpdatedMousePos() / WindowSize * ChatScreenSize();
+}
+
+int CChat::NumLines() const
+{
+	int Num = 0;
+	for(int i = 0; i < MAX_LINES; i++)
+	{
+		if(!m_aLines[((m_CurrentLine - i) + MAX_LINES) % MAX_LINES].m_Initialized)
+			break;
+		++Num;
+	}
+	return Num;
+}
+
+int CChat::LineAt(vec2 Pos) const
+{
+	if(Pos.x < m_LinesX || Pos.x > m_LinesX + m_LinesW)
+		return -1;
+	for(const SLineRect &Rect : m_vLineRects)
+		if(Pos.y >= Rect.m_Y && Pos.y < Rect.m_Y + Rect.m_H)
+			return Rect.m_Index;
+	return -1;
+}
+
+void CChat::ContextMenuRect(float *pX, float *pY, float *pW, float *pItemH) const
+{
+	*pItemH = FontSize() * 1.7f;
+	*pW = FontSize() * 9.0f;
+	const vec2 Screen = ChatScreenSize();
+	*pX = std::clamp(m_ContextPos.x, 0.0f, Screen.x - *pW);
+	*pY = std::clamp(m_ContextPos.y, 0.0f, Screen.y - *pItemH * 2.0f);
+}
+
+int CChat::ContextItemAt(vec2 Pos) const
+{
+	float X, Y, W, ItemH;
+	ContextMenuRect(&X, &Y, &W, &ItemH);
+	if(Pos.x < X || Pos.x > X + W || Pos.y < Y || Pos.y >= Y + ItemH * 2.0f)
+		return -1;
+	return (int)((Pos.y - Y) / ItemH);
+}
+
+bool CChat::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
+{
+	if(m_Mode == MODE_NONE || !g_Config.m_FcChatCursor)
+		return false;
+	Ui()->ConvertMouseMove(&x, &y, CursorType);
+	Ui()->OnCursorMove(x, y);
+	return true;
+}
+
 bool CChat::OnInput(const IInput::CEvent &Event)
 {
 	if(m_Mode == MODE_NONE)
 		return false;
+
+	// Freedom: scrolling up, the right click menu
+	if(Event.m_Flags & IInput::FLAG_PRESS)
+	{
+		const int MaxScroll = std::max(0, NumLines() - 1);
+		if(Event.m_Key == KEY_MOUSE_WHEEL_UP || Event.m_Key == KEY_PAGEUP)
+		{
+			m_ScrollLines = std::min(m_ScrollLines + (Event.m_Key == KEY_PAGEUP ? 5 : 1), MaxScroll);
+			m_ContextLine = -1;
+			return true;
+		}
+		if(Event.m_Key == KEY_MOUSE_WHEEL_DOWN || Event.m_Key == KEY_PAGEDOWN)
+		{
+			m_ScrollLines = std::max(m_ScrollLines - (Event.m_Key == KEY_PAGEDOWN ? 5 : 1), 0);
+			m_ContextLine = -1;
+			return true;
+		}
+		if(g_Config.m_FcChatCursor && Event.m_Key == KEY_MOUSE_2)
+		{
+			m_ContextPos = ChatMousePos();
+			m_ContextLine = LineAt(m_ContextPos);
+			return true;
+		}
+		if(m_ContextLine >= 0 && Event.m_Key == KEY_MOUSE_1)
+		{
+			const CLine &Line = m_aLines[m_ContextLine];
+			const int Item = ContextItemAt(ChatMousePos());
+			const bool FromPlayer = Line.m_ClientId >= 0 && Line.m_ClientId < MAX_CLIENTS && Line.m_aName[0] != '\0';
+			const char *pName = FromPlayer && GameClient()->m_aClients[Line.m_ClientId].m_aName[0] != '\0' ? GameClient()->m_aClients[Line.m_ClientId].m_aName : Line.m_aName;
+			if(Item == 0)
+			{
+				char aText[MAX_CHAT_LENGTH + 128];
+				if(FromPlayer)
+					str_format(aText, sizeof(aText), "%s: %s", pName, Line.m_aText);
+				else
+					str_copy(aText, Line.m_aText);
+				Input()->SetClipboardText(aText);
+			}
+			else if(Item == 1 && FromPlayer)
+			{
+				char aReply[128];
+				str_format(aReply, sizeof(aReply), "%s: ", pName);
+				m_Input.Set(aReply);
+			}
+			m_ContextLine = -1;
+			return true;
+		}
+		if(m_ContextLine >= 0 && Event.m_Key == KEY_ESCAPE)
+		{
+			m_ContextLine = -1;
+			return true;
+		}
+	}
 
 	if(Event.m_Flags & IInput::FLAG_PRESS && Event.m_Key == KEY_ESCAPE)
 	{
@@ -546,11 +659,24 @@ void CChat::EnableMode(int Team)
 		m_CompletionChosen = -1;
 		m_CompletionUsed = false;
 		m_Input.Activate(EInputPriority::CHAT);
+		m_ScrollLines = 0;
+		m_ContextLine = -1;
+		if(g_Config.m_FcChatCursor)
+		{
+			// the cursor starts above the chat input
+			const vec2 Screen = ChatScreenSize();
+			const vec2 WindowSize((float)Graphics()->WindowWidth(), (float)Graphics()->WindowHeight());
+			const vec2 Target = vec2(Screen.x * 0.15f, Screen.y * 0.75f) / Screen * WindowSize;
+			const vec2 Current = Ui()->UpdatedMousePos();
+			Ui()->OnCursorMove(Target.x - Current.x, Target.y - Current.y);
+		}
 	}
 }
 
 void CChat::DisableMode()
 {
+	m_ScrollLines = 0;
+	m_ContextLine = -1;
 	if(m_Mode != MODE_NONE)
 	{
 		m_Mode = MODE_NONE;
@@ -829,6 +955,20 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 		Highlighted |= GameClient()->m_Snap.m_LocalClientId >= 0 && LineShouldHighlight(pLine, GameClient()->m_aClients[GameClient()->m_Snap.m_LocalClientId].m_aName);
 	}
 	CurrentLine.m_Highlighted = Highlighted;
+	if(Highlighted && Client()->State() != IClient::STATE_DEMOPLAYBACK)
+	{
+		for(int Dummy = 0; Dummy < 2; ++Dummy)
+		{
+			const int LocalId = GameClient()->m_aLocalIds[Dummy];
+			if(LocalId >= 0 && LineShouldHighlight(pLine, GameClient()->m_aClients[LocalId].m_aName))
+				m_aLastMention[Dummy] = time_get();
+		}
+	}
+	// a new message keeps the scrolled view where it is
+	if(m_Mode != MODE_NONE && m_ScrollLines > 0)
+		m_ScrollLines = std::min(m_ScrollLines + 1, MAX_LINES - 1);
+	if(m_ContextLine == m_CurrentLine)
+		m_ContextLine = -1;
 
 	str_copy(CurrentLine.m_aText, pLine);
 
@@ -881,6 +1021,7 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 			CurrentLine.m_NameColor = TEAM_RED;
 			CurrentLine.m_Highlighted = true;
 			Highlighted = true;
+			m_aLastMention[0] = time_get(); // a whisper to you
 		}
 		else
 		{
@@ -990,7 +1131,8 @@ void CChat::OnPrepareLines(float y)
 	float TextBegin = Begin + RealMsgPaddingX / 2.0f;
 	int OffsetType = IsScoreBoardOpen ? 1 : 0;
 
-	for(int i = 0; i < MAX_LINES; i++)
+	const int FirstLine = m_Mode != MODE_NONE ? m_ScrollLines : 0; // Freedom: scrolled up
+	for(int i = FirstLine; i < MAX_LINES; i++)
 	{
 		CLine &Line = m_aLines[((m_CurrentLine - i) + MAX_LINES) % MAX_LINES];
 		if(!Line.m_Initialized)
@@ -999,7 +1141,16 @@ void CChat::OnPrepareLines(float y)
 			break;
 
 		if(Line.m_TextContainerIndex.Valid() && !ForceRecreate)
+		{
+			// Freedom: still count its height, scrolled lines above it need the right place
+			if(Line.m_aYOffset[OffsetType] >= 0.0f)
+			{
+				y -= Line.m_aYOffset[OffsetType];
+				if(y < HeightLimit)
+					break;
+			}
 			continue;
+		}
 
 		TextRender()->DeleteTextContainer(Line.m_TextContainerIndex);
 		Graphics()->DeleteQuadContainer(Line.m_QuadContainerIndex);
@@ -1428,19 +1579,29 @@ void CChat::OnRender()
 		RealMsgPaddingY = 0;
 	}
 
-	for(int i = 0; i < MAX_LINES; i++)
+	m_vLineRects.clear();
+	m_LinesX = x;
+	m_LinesW = (IsScoreBoardOpen ? std::max(85.0f, FontSize() * 85.0f / 6.0f) : g_Config.m_ClChatWidth);
+	const int FirstLine = m_Mode != MODE_NONE ? m_ScrollLines : 0; // Freedom: scrolled up
+	for(int i = FirstLine; i < MAX_LINES; i++)
 	{
-		CLine &Line = m_aLines[((m_CurrentLine - i) + MAX_LINES) % MAX_LINES];
+		const int LineIndex = ((m_CurrentLine - i) + MAX_LINES) % MAX_LINES;
+		CLine &Line = m_aLines[LineIndex];
 		if(!Line.m_Initialized)
 			break;
 		if(Now > Line.m_Time + 16 * time_freq() && !m_PrevShowChat)
 			break;
+		if(Line.m_aYOffset[OffsetType] < 0.0f)
+			break; // not prepared (yet)
 
 		y -= Line.m_aYOffset[OffsetType];
 
 		// cut off if msgs waste too much space
 		if(y < HeightLimit)
 			break;
+		m_vLineRects.push_back({LineIndex, y, Line.m_aYOffset[OffsetType]});
+		if(m_ContextLine == LineIndex && m_Mode != MODE_NONE)
+			Graphics()->DrawRect(x, y, m_LinesW, Line.m_aYOffset[OffsetType], ColorRGBA(1.0f, 1.0f, 1.0f, 0.12f), IGraphics::CORNER_ALL, MessageRounding());
 
 		float Blend = Now > Line.m_Time + 14 * time_freq() && !m_PrevShowChat ? 1.0f - (Now - Line.m_Time - 14 * time_freq()) / (2.0f * time_freq()) : 1.0f;
 		// Freedom: chat fades out together with the HUD while the menu is open
@@ -1481,6 +1642,46 @@ void CChat::OnRender()
 			const ColorRGBA TextOutlineColor = TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(Blend);
 			TextRender()->RenderTextContainer(Line.m_TextContainerIndex, TextColor, TextOutlineColor, 0, (y + RealMsgPaddingY / 2.0f) - Line.m_TextYOffset);
 		}
+	}
+
+	// Freedom: scrolled up: how far, the right click menu, the cursor
+	if(m_Mode != MODE_NONE)
+	{
+		if(m_ScrollLines > 0 && !m_vLineRects.empty())
+		{
+			char aScroll[32];
+			str_format(aScroll, sizeof(aScroll), "↓ %d", m_ScrollLines);
+			TextRender()->TextColor(1.0f, 1.0f, 1.0f, 0.6f);
+			TextRender()->Text(m_LinesX + m_LinesW + 2.0f, m_vLineRects.front().m_Y, FontSize() * 0.9f, aScroll, -1.0f);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+		const vec2 Mouse = ChatMousePos();
+		if(m_ContextLine >= 0)
+		{
+			const bool Russian = str_find_nocase(g_Config.m_ClLanguagefile, "russian") != nullptr;
+			const CLine &Line = m_aLines[m_ContextLine];
+			const bool FromPlayer = Line.m_ClientId >= 0 && Line.m_aName[0] != '\0';
+			float MenuX, MenuY, MenuW, ItemH;
+			ContextMenuRect(&MenuX, &MenuY, &MenuW, &ItemH);
+			Graphics()->DrawRect(MenuX, MenuY, MenuW, ItemH * 2.0f, ColorRGBA(0.08f, 0.08f, 0.1f, 0.92f), IGraphics::CORNER_ALL, 3.0f);
+			const char *apItems[2] = {Russian ? "Копировать" : "Copy", Russian ? "Ответить" : "Reply"};
+			const int Hovered = ContextItemAt(Mouse);
+			for(int Item = 0; Item < 2; ++Item)
+			{
+				const bool Enabled = Item == 0 || FromPlayer;
+				if(Hovered == Item && Enabled)
+					Graphics()->DrawRect(MenuX, MenuY + ItemH * Item, MenuW, ItemH, ColorRGBA(1.0f, 1.0f, 1.0f, 0.9f), IGraphics::CORNER_NONE, 0.0f);
+				const ColorRGBA ItemColor = !Enabled ? ColorRGBA(1.0f, 1.0f, 1.0f, 0.35f) : (Hovered == Item ? ColorRGBA(0.05f, 0.05f, 0.07f, 1.0f) : ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+				TextRender()->TextColor(ItemColor);
+				if(Hovered == Item && Enabled)
+					TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
+				TextRender()->Text(MenuX + FontSize() * 0.6f, MenuY + ItemH * Item + (ItemH - FontSize()) / 2.0f, FontSize(), apItems[Item], -1.0f);
+				TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
+			}
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+		if(g_Config.m_FcChatCursor)
+			RenderTools()->RenderCursor(Mouse, 10.0f);
 	}
 }
 

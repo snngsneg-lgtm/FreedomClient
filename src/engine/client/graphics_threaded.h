@@ -795,6 +795,12 @@ class CGraphics_Threaded : public IEngineGraphics
 	std::vector<int> m_vTextureIndices;
 	size_t m_FirstFreeTexture;
 	int m_TextureMemoryUsage;
+	bool m_InvalidTextureHandleReported = false;
+	// Freedom: the name each texture slot was last loaded with, to tell which texture was used after
+	// it was unloaded (a stale handle shows nothing instead of crashing, and is reported once per slot)
+	std::vector<std::string> m_vTextureNames;
+	std::vector<bool> m_vStaleReported;
+	void RememberTextureName(int Id, const char *pName);
 
 	std::atomic<bool> m_WarnPngliteIncompatibleImages = false;
 

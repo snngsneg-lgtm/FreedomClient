@@ -105,9 +105,6 @@ private:
 		SpicyLyrics,
 	};
 	void StartLrclibRequest();
-	void StartSpicySearch();
-	void StartSpicyLyrics(const char *pTrackId);
-	bool ProcessSpicyResponse(const std::shared_ptr<IHttpRequest> &pFinished);
 	void ProcessRequest();
 	void SyncMediaClock(int64_t SnapshotPositionMs, int64_t DurationMs, bool Playing, bool ForceReset);
 	void EnsureLayout(ITextRender *pTextRender, float FontSize, int LineIndex);

@@ -5252,8 +5252,24 @@ int main(int argc, const char **argv)
 
 	// execute config file
 	pConsole->SetUnknownCommandCallback(SaveUnknownCommandCallback, pClient);
+	// Freedom: the first start with settings_freedomclient.cfg: a player of an older Freedom Client
+	// (it wrote freedom_settings.cfg) keeps his settings, a new player starts with the defaults
+	if(!pStorage->FileExists(s_aConfigDomains[ConfigDomain::DDNET].m_aConfigPath, IStorage::TYPE_SAVE) &&
+		pStorage->FileExists("freedom_settings.cfg", IStorage::TYPE_SAVE))
+	{
+		for(const char *pOldFile : {"settings_ddnet.cfg", "settings_tclient.cfg", "freedom_settings.cfg"})
+		{
+			if(pStorage->FileExists(pOldFile, IStorage::TYPE_SAVE))
+			{
+				log_info("client", "taking the settings of '%s' over", pOldFile);
+				pConsole->ExecuteFile(pOldFile, IConsole::CLIENT_ID_UNSPECIFIED);
+			}
+		}
+	}
 	for(ConfigDomain ConfigDomain = ConfigDomain::START; ConfigDomain < ConfigDomain::NUM; ++ConfigDomain)
 	{
+		if(s_aConfigDomains[ConfigDomain].m_aConfigPath == nullptr)
+			continue;
 		if(!pStorage->FileExists(s_aConfigDomains[ConfigDomain].m_aConfigPath, IStorage::TYPE_ALL))
 			continue;
 		if(!pConsole->ExecuteFile(s_aConfigDomains[ConfigDomain].m_aConfigPath, IConsole::CLIENT_ID_UNSPECIFIED))

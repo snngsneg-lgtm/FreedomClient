@@ -280,6 +280,7 @@ class IServerBrowser : public IInterface
 {
 	MACRO_INTERFACE("serverbrowser")
 public:
+
 	/* Constants: Server Browser Sorting
 		SORT_NAME - Sort by name.
 		SORT_PING - Sort by ping.

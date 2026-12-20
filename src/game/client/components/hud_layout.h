@@ -38,6 +38,7 @@ enum EModule
 	MODULE_SWAP_TIMER,
 	MODULE_EDGE_INFO,
 	MODULE_MINIMAP, // bestclient
+	MODULE_RUN_STATS, // Freedom: run statistics
 	MODULE_COUNT,
 };
 

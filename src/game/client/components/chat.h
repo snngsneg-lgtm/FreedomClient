@@ -170,6 +170,26 @@ class CChat : public CComponent
 	static void ConchainChatWidth(IConsole::IResult *pResult, void *pUserData, IConsole::FCommandCallback pfnCallback, void *pCallbackUserData);
 
 	bool LineShouldHighlight(const char *pLine, const char *pName);
+
+	// Freedom: the cursor, scrolling up and the right click menu (copy, reply) while the chat is open
+	int m_ScrollLines = 0;
+	struct SLineRect
+	{
+		int m_Index;
+		float m_Y;
+		float m_H;
+	};
+	std::vector<SLineRect> m_vLineRects; // the messages shown in the last frame (chat coordinates)
+	float m_LinesX = 0.0f;
+	float m_LinesW = 0.0f;
+	int m_ContextLine = -1; // the message of the open menu
+	vec2 m_ContextPos = vec2(0.0f, 0.0f);
+	vec2 ChatScreenSize() const;
+	vec2 ChatMousePos() const;
+	int LineAt(vec2 Pos) const;
+	int ContextItemAt(vec2 Pos) const;
+	void ContextMenuRect(float *pX, float *pY, float *pW, float *pItemH) const;
+	int NumLines() const;
 	void StoreSave(const char *pText);
 
 	friend class CBindChat;
@@ -201,7 +221,11 @@ public:
 	void OnRelease() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
 	bool OnInput(const IInput::CEvent &Event) override;
+	bool OnCursorMove(float x, float y, IInput::ECursorType CursorType) override;
 	void OnInit() override;
+
+	// Freedom: anti-ignore, when a local player was last mentioned (time_get())
+	int64_t m_aLastMention[2] = {0, 0};
 
 	void RebuildChat();
 	void ClearLines();
