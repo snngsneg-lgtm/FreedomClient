@@ -42,8 +42,10 @@ enum
 	ASSETS_TAB_PARTICLES = 3,
 	ASSETS_TAB_HUD = 4,
 	ASSETS_TAB_EXTRAS = 5,
-	ASSETS_TAB_CATALOG = 6, // Freedom: teedata.net catalog (not a local list)
-	NUMBER_OF_ASSETS_TABS = 7,
+	ASSETS_TAB_ARROW = 6, // Freedom: nameplate direction arrows (as in BestClient)
+	ASSETS_TAB_AUDIO = 7, // Freedom: sound packs, folders in assets/audio (as in BestClient)
+	ASSETS_TAB_CATALOG = 8, // Freedom: teedata.net catalog (not a local list)
+	NUMBER_OF_ASSETS_TABS = 9,
 };
 
 void CMenus::LoadEntities(SCustomEntities *pEntitiesItem, void *pUser)
@@ -220,12 +222,41 @@ int CMenus::ExtrasScan(const char *pName, int IsDir, int DirType, void *pUser)
 	return AssetScan(pName, IsDir, DirType, pThis->m_vExtrasList, "extras", pGraphics, pUser);
 }
 
+int CMenus::ArrowScan(const char *pName, int IsDir, int DirType, void *pUser)
+{
+	auto *pRealUser = (SMenuAssetScanUser *)pUser;
+	auto *pThis = (CMenus *)pRealUser->m_pUser;
+	IGraphics *pGraphics = pThis->Graphics();
+	return AssetScan(pName, IsDir, DirType, pThis->m_vArrowList, "arrow", pGraphics, pUser);
+}
+
+// a sound pack is a folder, there is nothing to preview
+int CMenus::AudioScan(const char *pName, int IsDir, int DirType, void *pUser)
+{
+	auto *pRealUser = (SMenuAssetScanUser *)pUser;
+	auto *pThis = (CMenus *)pRealUser->m_pUser;
+	if(!IsDir || pName[0] == '.' || str_comp(pName, "default") == 0)
+		return 0;
+	for(const SCustomAudio &Audio : pThis->m_vAudioList)
+	{
+		if(str_comp(Audio.m_aName, pName) == 0)
+			return 0;
+	}
+	SCustomAudio AudioItem;
+	str_copy(AudioItem.m_aName, pName);
+	pThis->m_vAudioList.push_back(AudioItem);
+	pRealUser->m_LoadedFunc();
+	return 0;
+}
+
 static std::vector<const CMenus::SCustomEntities *> gs_vpSearchEntitiesList;
 static std::vector<const CMenus::SCustomGame *> gs_vpSearchGamesList;
 static std::vector<const CMenus::SCustomEmoticon *> gs_vpSearchEmoticonsList;
 static std::vector<const CMenus::SCustomParticle *> gs_vpSearchParticlesList;
 static std::vector<const CMenus::SCustomHud *> gs_vpSearchHudList;
 static std::vector<const CMenus::SCustomExtras *> gs_vpSearchExtrasList;
+static std::vector<const CMenus::SCustomArrow *> gs_vpSearchArrowList;
+static std::vector<const CMenus::SCustomAudio *> gs_vpSearchAudioList;
 
 static bool gs_aInitCustomList[NUMBER_OF_ASSETS_TABS] = {
 	true,
@@ -250,13 +281,15 @@ static const char *AssetTabFolder(int Tab)
 	case ASSETS_TAB_PARTICLES: return "particles";
 	case ASSETS_TAB_HUD: return "hud";
 	case ASSETS_TAB_EXTRAS: return "extras";
+	case ASSETS_TAB_ARROW: return "arrow";
+	case ASSETS_TAB_AUDIO: return "audio";
 	}
 	return "";
 }
 
 static bool IsLocalAssetFolder(const char *pFolder)
 {
-	for(int Tab = ASSETS_TAB_ENTITIES; Tab <= ASSETS_TAB_EXTRAS; ++Tab)
+	for(int Tab = ASSETS_TAB_ENTITIES; Tab <= ASSETS_TAB_AUDIO; ++Tab)
 	{
 		if(str_comp(pFolder, AssetTabFolder(Tab)) == 0)
 			return true;
@@ -447,6 +480,10 @@ static const CMenus::SCustomItem *GetCustomItem(int CurTab, size_t Index)
 		return gs_vpSearchHudList[Index];
 	else if(CurTab == ASSETS_TAB_EXTRAS)
 		return gs_vpSearchExtrasList[Index];
+	else if(CurTab == ASSETS_TAB_ARROW)
+		return gs_vpSearchArrowList[Index];
+	else if(CurTab == ASSETS_TAB_AUDIO)
+		return gs_vpSearchAudioList[Index];
 	dbg_assert_failed("Invalid CurTab: %d", CurTab);
 }
 
@@ -511,6 +548,17 @@ void CMenus::ClearCustomItems(int CurTab)
 		// reload current DDNet particles skin
 		GameClient()->LoadExtrasSkin(g_Config.m_ClAssetExtras);
 	}
+	else if(CurTab == ASSETS_TAB_ARROW)
+	{
+		ClearAssetList(m_vArrowList, Graphics());
+		GameClient()->LoadArrowAsset(g_Config.m_ClAssetArrow);
+	}
+	else if(CurTab == ASSETS_TAB_AUDIO)
+	{
+		m_vAudioList.clear();
+		// files of the current pack may have changed
+		GameClient()->m_Sounds.ReloadSamples();
+	}
 	else
 	{
 		dbg_assert_failed("Invalid CurTab: %d", CurTab);
@@ -532,6 +580,10 @@ void CMenus::ReloadLocalAssetTab(const char *pAssetFolder)
 		ClearCustomItems(ASSETS_TAB_HUD);
 	else if(str_comp(pAssetFolder, "extras") == 0)
 		ClearCustomItems(ASSETS_TAB_EXTRAS);
+	else if(str_comp(pAssetFolder, "arrow") == 0)
+		ClearCustomItems(ASSETS_TAB_ARROW);
+	else if(str_comp(pAssetFolder, "audio") == 0)
+		ClearCustomItems(ASSETS_TAB_AUDIO);
 }
 
 template<typename TName, typename TCaller>
@@ -589,6 +641,8 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 		Localize("Particles"),
 		Localize("HUD"),
 		Localize("Extras"),
+		AssetsText("Стрелки", "Arrows"),
+		AssetsText("Звуки", "Sounds"),
 		str_find_nocase(g_Config.m_ClLanguagefile, "russian") ? "Каталог" : Localize("Catalog")};
 
 	for(int Tab = ASSETS_TAB_ENTITIES; Tab < NUMBER_OF_ASSETS_TABS; ++Tab)
@@ -656,6 +710,23 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 	{
 		InitAssetList(m_vExtrasList, "assets/extras", "extras", ExtrasScan, Graphics(), Storage(), &User);
 	}
+	else if(s_CurCustomTab == ASSETS_TAB_ARROW)
+	{
+		InitAssetList(m_vArrowList, "assets/arrow", "arrow", ArrowScan, Graphics(), Storage(), &User);
+	}
+	else if(s_CurCustomTab == ASSETS_TAB_AUDIO)
+	{
+		if(m_vAudioList.empty())
+		{
+			SCustomAudio AudioItem;
+			str_copy(AudioItem.m_aName, "default");
+			m_vAudioList.push_back(AudioItem);
+			Storage()->ListDirectory(IStorage::TYPE_ALL, "assets/audio", AudioScan, &User);
+			std::sort(m_vAudioList.begin(), m_vAudioList.end());
+		}
+		if(m_vAudioList.size() != gs_aCustomListSize[s_CurCustomTab])
+			gs_aInitCustomList[s_CurCustomTab] = true;
+	}
 	else
 	{
 		dbg_assert_failed("Invalid s_CurCustomTab: %d", s_CurCustomTab);
@@ -704,6 +775,14 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 		{
 			ListSize = InitSearchList(gs_vpSearchExtrasList, m_vExtrasList, this, AssetTabFolder(ASSETS_TAB_EXTRAS));
 		}
+		else if(s_CurCustomTab == ASSETS_TAB_ARROW)
+		{
+			ListSize = InitSearchList(gs_vpSearchArrowList, m_vArrowList, this, AssetTabFolder(ASSETS_TAB_ARROW));
+		}
+		else if(s_CurCustomTab == ASSETS_TAB_AUDIO)
+		{
+			ListSize = InitSearchList(gs_vpSearchAudioList, m_vAudioList, this, AssetTabFolder(ASSETS_TAB_AUDIO));
+		}
 		gs_aInitCustomList[s_CurCustomTab] = false;
 		gs_aCustomListSize[s_CurCustomTab] = ListSize;
 	}
@@ -739,6 +818,17 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 	else if(s_CurCustomTab == ASSETS_TAB_EXTRAS)
 	{
 		SearchListSize = gs_vpSearchExtrasList.size();
+	}
+	else if(s_CurCustomTab == ASSETS_TAB_ARROW)
+	{
+		SearchListSize = gs_vpSearchArrowList.size();
+		TextureWidth = 100;
+		TextureHeight = 100;
+	}
+	else if(s_CurCustomTab == ASSETS_TAB_AUDIO)
+	{
+		SearchListSize = gs_vpSearchAudioList.size();
+		TextureHeight = 60;
 	}
 
 	// Freedom: a name being edited in place takes Enter (save) and Escape (cancel) before the list does
@@ -792,6 +882,16 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 			if(str_comp(pItem->m_aName, g_Config.m_ClAssetExtras) == 0)
 				OldSelected = i;
 		}
+		else if(s_CurCustomTab == ASSETS_TAB_ARROW)
+		{
+			if(str_comp(pItem->m_aName, g_Config.m_ClAssetArrow) == 0)
+				OldSelected = i;
+		}
+		else if(s_CurCustomTab == ASSETS_TAB_AUDIO)
+		{
+			if(str_comp(pItem->m_aName, g_Config.m_SndPack) == 0)
+				OldSelected = i;
+		}
 
 		const CListboxItem Item = s_ListBox.DoNextItem(pItem, OldSelected >= 0 && (size_t)OldSelected == i);
 		CUIRect ItemRect = Item.m_Rect;
@@ -825,6 +925,17 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 			Graphics()->QuadsDrawTL(&QuadItem, 1);
 			Graphics()->QuadsEnd();
 			Graphics()->WrapNormal();
+		}
+		else if(s_CurCustomTab == ASSETS_TAB_AUDIO)
+		{
+			// a sound pack has no picture: a big note instead
+			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+			TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
+			TextRender()->TextColor(ColorRGBA(1.0f, 1.0f, 1.0f, 0.7f));
+			Ui()->DoLabel(&TextureRect, str_comp(pItem->m_aName, "default") == 0 ? FontIcon::HEADPHONES : FontIcon::MUSIC, 36.0f, TEXTALIGN_MC);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			TextRender()->SetRenderFlags(0);
+			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
 		}
 
 		// Freedom: favorite star (top right) and rename pencil (top left); both show up while the
@@ -915,6 +1026,16 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 				str_copy(g_Config.m_ClAssetExtras, GetCustomItem(s_CurCustomTab, NewSelected)->m_aName);
 				GameClient()->LoadExtrasSkin(g_Config.m_ClAssetExtras);
 			}
+			else if(s_CurCustomTab == ASSETS_TAB_ARROW)
+			{
+				str_copy(g_Config.m_ClAssetArrow, GetCustomItem(s_CurCustomTab, NewSelected)->m_aName);
+				GameClient()->LoadArrowAsset(g_Config.m_ClAssetArrow);
+			}
+			else if(s_CurCustomTab == ASSETS_TAB_AUDIO)
+			{
+				str_copy(g_Config.m_SndPack, GetCustomItem(s_CurCustomTab, NewSelected)->m_aName);
+				GameClient()->m_Sounds.ReloadSamples();
+			}
 		}
 	}
 
@@ -948,6 +1069,10 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 			str_copy(aBufFull, "assets/hud");
 		else if(s_CurCustomTab == ASSETS_TAB_EXTRAS)
 			str_copy(aBufFull, "assets/extras");
+		else if(s_CurCustomTab == ASSETS_TAB_ARROW)
+			str_copy(aBufFull, "assets/arrow");
+		else if(s_CurCustomTab == ASSETS_TAB_AUDIO)
+			str_copy(aBufFull, "assets/audio");
 		Storage()->GetCompletePath(IStorage::TYPE_SAVE, aBufFull, aBuf, sizeof(aBuf));
 		Storage()->CreateFolder("assets", IStorage::TYPE_SAVE);
 		Storage()->CreateFolder(aBufFull, IStorage::TYPE_SAVE);
@@ -1054,4 +1179,30 @@ void CMenus::ConchainAssetExtras(IConsole::IResult *pResult, void *pUserData, IC
 	}
 
 	pfnCallback(pResult, pCallbackUserData);
+}
+
+void CMenus::ConchainAssetArrow(IConsole::IResult *pResult, void *pUserData, IConsole::FCommandCallback pfnCallback, void *pCallbackUserData)
+{
+	CMenus *pThis = (CMenus *)pUserData;
+	if(pResult->NumArguments() == 1)
+	{
+		const char *pArg = pResult->GetString(0);
+		if(str_comp(pArg, g_Config.m_ClAssetArrow) != 0)
+		{
+			pThis->GameClient()->LoadArrowAsset(pArg);
+		}
+	}
+
+	pfnCallback(pResult, pCallbackUserData);
+}
+
+void CMenus::ConchainSndPack(IConsole::IResult *pResult, void *pUserData, IConsole::FCommandCallback pfnCallback, void *pCallbackUserData)
+{
+	CMenus *pThis = (CMenus *)pUserData;
+	char aOldPack[sizeof(g_Config.m_SndPack)];
+	str_copy(aOldPack, g_Config.m_SndPack);
+	pfnCallback(pResult, pCallbackUserData);
+	// the sounds are loaded in CSounds::OnInit; later a changed pack loads them again
+	if(pResult->NumArguments() == 1 && str_comp(aOldPack, g_Config.m_SndPack) != 0)
+		pThis->GameClient()->m_Sounds.ReloadSamples();
 }

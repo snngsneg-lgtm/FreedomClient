@@ -131,6 +131,40 @@ void CRunStats::StartRun(int Tick)
 		Index = -1;
 	m_RunStartTick = Tick;
 	m_Running = true;
+	m_RunSerial++;
+}
+
+// the save (and the aled) for the saver and the fall he was saved from; Sign -1 takes them back
+void CRunStats::CreditSave(STrack &Track, int Target, int Sign)
+{
+	if(Sign < 0 && (!Track.m_Credited || !m_Running || Track.m_CreditRun != m_RunSerial))
+	{
+		Track.m_Credited = false;
+		return;
+	}
+	const int LocalId = GameClient()->m_Snap.m_LocalClientId;
+	const bool Solo = m_Team == TEAM_FLOCK;
+	const auto Credit = [&](int ClientId) -> SPlayer * { return m_Running && (!Solo || ClientId == LocalId) ? Player(ClientId) : nullptr; };
+	if(SPlayer *pSaver = Credit(Track.m_Saver))
+	{
+		pSaver->m_Saves = std::max(0, pSaver->m_Saves + Sign);
+		if(Track.m_Aled)
+			pSaver->m_Aleds = std::max(0, pSaver->m_Aleds + Sign);
+	}
+	if(Sign > 0)
+	{
+		Track.m_CreditedFall = !Track.m_FallCounted;
+		Track.m_FallCounted = true;
+	}
+	if(Track.m_CreditedFall)
+	{
+		if(SPlayer *pPlayer = Credit(Target))
+			pPlayer->m_Freezes = std::max(0, pPlayer->m_Freezes + Sign);
+		if(Sign < 0)
+			Track.m_FallCounted = false;
+	}
+	Track.m_Credited = Sign > 0;
+	Track.m_CreditRun = m_RunSerial;
 }
 
 void CRunStats::EndRun(bool Finished)
@@ -237,6 +271,9 @@ void CRunStats::OnNewSnapshot()
 		const auto &Char = GameClient()->m_Snap.m_aCharacters[Target];
 		if(!Tracked(Target) || !Char.m_HasExtendedData)
 		{
+			// died right after the unfreeze: no save
+			if(Track.m_Valid && Track.m_Problem && Track.m_Restored && Track.m_Credited)
+				CreditSave(Track, Target, -1);
 			// gone (killed) while frozen and not out yet: a fall
 			if(Track.m_Valid && Track.m_Problem && !Track.m_Restored && !Track.m_FallCounted)
 				if(SPlayer *pPlayer = Credit(Target))
@@ -258,7 +295,11 @@ void CRunStats::OnNewSnapshot()
 			// a new freeze (also: frozen again before the save was sure, that save does not count)
 			if(!Track.m_Problem || Track.m_Restored)
 			{
+				if(Track.m_Problem && Track.m_Restored && Track.m_Credited)
+					CreditSave(Track, Target, -1);
 				Track.m_Problem = true;
+				Track.m_Credited = false;
+				Track.m_CreditedFall = false;
 				Track.m_FallCounted = false;
 				Track.m_Refreshed = false;
 				Track.m_Restored = false;
@@ -350,38 +391,85 @@ void CRunStats::OnNewSnapshot()
 						(Interaction.m_MovedTick == pBest->m_MovedTick && Interaction.m_LastTick > pBest->m_LastTick))
 						pBest = &Interaction;
 				}
+				// where both were just before the unfreeze
+				const vec2 TargetPrev((float)Char.m_Prev.m_X, (float)Char.m_Prev.m_Y);
+				const auto ActorPrev = [&](int Actor) {
+					const auto &ActorChar = GameClient()->m_Snap.m_aCharacters[Actor];
+					return vec2((float)ActorChar.m_Prev.m_X, (float)ActorChar.m_Prev.m_Y);
+				};
+				// a hammer swing right before the unfreeze: 0..2 ticks, or since the last snapshot when they come slower
+				const int HammerWindow = std::max(2, Tick - Track.m_Tick + 1);
+				const auto HammeredJustNow = [&](int Actor) {
+					const int HammerTick = m_aHammerAttackTick[Actor];
+					return HammerTick >= 0 && HammerTick <= Tick && Tick - HammerTick <= HammerWindow;
+				};
+				const auto IsAled = [&](int Actor) {
+					return HammeredJustNow(Actor) && AledGeometry(ActorPrev(Actor), TargetPrev, Team);
+				};
+
+				// the hammer unfreezes a tee (also through freeze, the server does not check walls of freeze): a
+				// teammate who swung it right now close enough to hit him, no solid wall between them
+				int Hammerer = -1;
+				float HammererDist = 0.0f;
+				for(int Actor = 0; Actor < MAX_CLIENTS; ++Actor)
+				{
+					if(Actor == Target || !Tracked(Actor) || !Counted(Actor) || !HammeredJustNow(Actor))
+						continue;
+					const auto &ActorChar = GameClient()->m_Snap.m_aCharacters[Actor];
+					const vec2 ActorCur((float)ActorChar.m_Cur.m_X, (float)ActorChar.m_Cur.m_Y);
+					const float Dist = std::min(distance(ActorPrev(Actor), TargetPrev), distance(ActorCur, Pos));
+					// hammer reach: the hit point is 21 in front of him, a tee within 14 + 28 of it is hit
+					if(Dist > 70.0f || GameClient()->Collision()->IntersectLine(ActorPrev(Actor), TargetPrev, nullptr, nullptr))
+						continue;
+					if(Hammerer < 0 || Dist < HammererDist)
+					{
+						Hammerer = Actor;
+						HammererDist = Dist;
+					}
+				}
+
 				if(pBest)
 				{
 					Track.m_Saver = pBest->m_Actor;
-					// an aled: his hammer 0..2 ticks before the unfreeze, through a freeze barrier (where both were just before)
-					const int HammerTick = m_aHammerAttackTick[Track.m_Saver];
-					const auto &SaverChar = GameClient()->m_Snap.m_aCharacters[Track.m_Saver];
-					Track.m_Aled = HammerTick >= 0 && HammerTick <= Tick && Tick - HammerTick <= 2 &&
-						AledGeometry(vec2((float)SaverChar.m_Prev.m_X, (float)SaverChar.m_Prev.m_Y), vec2((float)Char.m_Prev.m_X, (float)Char.m_Prev.m_Y), Team);
+					// an aled: his hammer 0..2 ticks before the unfreeze, through a freeze barrier
+					Track.m_Aled = IsAled(Track.m_Saver);
 				}
-				else
+				if(Hammerer >= 0 && !Track.m_Aled)
+				{
+					const bool HammerAled = IsAled(Hammerer);
+					// his hammer through the freeze unfroze him: an aled; a hammer alone: a save unless he was
+					// getting out alone anyway
+					if(HammerAled || (!pBest && !WouldGetOutAlone(Track, Team)))
+					{
+						Track.m_Saver = Hammerer;
+						Track.m_Aled = HammerAled;
+					}
+				}
+				if(Track.m_Saver < 0)
 					Track.m_Problem = false; // he got out alone
 			}
-			if(Track.m_Problem && Track.m_Saver >= 0 && Tick - Track.m_RestoreTick >= ConfirmTicks)
+			if(Track.m_Problem && Track.m_Saver >= 0)
 			{
-				// sure now: the save (and the aled), and for him the fall he was saved from
-				if(SPlayer *pSaver = Credit(Track.m_Saver))
+				// shown right away once he is off the freeze (a hammer in freeze unfreezes only for a tick), taken
+				// back if he does not stay out
+				bool TouchesFreeze = false;
+				for(float dx : {-14.0f, 14.0f})
+					for(float dy : {-14.0f, 14.0f})
+						TouchesFreeze = TouchesFreeze || IsFreezeTile((int)std::floor((Pos.x + dx) / 32.0f), (int)std::floor((Pos.y + dy) / 32.0f), Team);
+				const bool Sure = Tick - Track.m_RestoreTick >= ConfirmTicks;
+				if(!Track.m_Credited && (!TouchesFreeze || Sure))
+					CreditSave(Track, Target, 1);
+				if(Sure)
 				{
-					pSaver->m_Saves++;
-					if(Track.m_Aled)
-						pSaver->m_Aleds++;
+					// sure now: the save stays
+					Track.m_Problem = false;
+					Track.m_Credited = false;
 				}
-				if(!Track.m_FallCounted)
-				{
-					Track.m_FallCounted = true;
-					if(SPlayer *pPlayer = Credit(Target))
-						pPlayer->m_Freezes++;
-				}
-				Track.m_Problem = false;
 			}
 		}
 
 		Track.m_Valid = true;
+		Track.m_Tick = Tick;
 		Track.m_Frozen = Frozen;
 		Track.m_Deep = Deep;
 		Track.m_FreezeStart = FreezeStart;

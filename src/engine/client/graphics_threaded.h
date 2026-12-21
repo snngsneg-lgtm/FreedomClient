@@ -759,6 +759,7 @@ class CGraphics_Threaded : public IEngineGraphics
 	CCommandBuffer::SState m_State;
 	IGraphicsBackend *m_pBackend;
 	bool m_GLTileBufferingEnabled;
+	bool m_TileTexCoordsAsBytes = true;
 	bool m_GLQuadBufferingEnabled;
 	bool m_GLTextBufferingEnabled;
 	bool m_GLQuadContainerBufferingEnabled;
@@ -1267,6 +1268,7 @@ public:
 	bool GetDriverVersion(EGraphicsDriverAgeType DriverAgeType, int &Major, int &Minor, int &Patch, const char *&pName, EBackendType BackendType) override { return m_pBackend->GetDriverVersion(DriverAgeType, Major, Minor, Patch, pName, BackendType); }
 	bool IsConfigModernAPI() override { return m_pBackend->IsConfigModernAPI(); }
 	bool IsTileBufferingEnabled() override { return m_GLTileBufferingEnabled; }
+	bool TileTexCoordsAsBytes() override { return m_TileTexCoordsAsBytes; }
 	bool IsQuadBufferingEnabled() override { return m_GLQuadBufferingEnabled; }
 	bool IsTextBufferingEnabled() override { return m_GLTextBufferingEnabled; }
 	bool IsQuadContainerBufferingEnabled() override { return m_GLQuadContainerBufferingEnabled; }

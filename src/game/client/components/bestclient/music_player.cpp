@@ -2451,6 +2451,48 @@ namespace
 		return Metrics;
 	}
 
+	// Freedom: with no track playing the player is just an outlined pill with the time.
+	// On Android there is no access to the system media session, so it is always this pill.
+	static bool MusicPlayerIdleSimple(const SNowPlayingSnapshot &Snapshot, bool ForcePreview)
+	{
+		if(ForcePreview)
+			return false;
+#if defined(CONF_PLATFORM_ANDROID)
+		(void)Snapshot;
+		return true;
+#else
+		return !Snapshot.m_Valid && g_Config.m_FcMusicIdleSimple != 0;
+#endif
+	}
+
+	static std::string MusicPlayerIdleText(const SGameTimerDisplay &GameTimer)
+	{
+		if(g_Config.m_FcMusicIdleTime == 1 && GameTimer.m_Valid)
+			return GameTimer.m_Text;
+		char aBuf[32];
+		str_timestamp_format(aBuf, sizeof(aBuf), "%H:%M.%S");
+		return aBuf;
+	}
+
+	static CUIRect MusicPlayerIdleRect(ITextRender *pTextRender, const HudLayout::SModuleLayout &Layout, float Width, float Height, float TextScale, const std::string &Text, float &OutFont)
+	{
+		const float Scale = std::clamp(Layout.m_Scale / 100.0f, 0.25f, 3.0f);
+		const float WidthScale = Width / std::max(HudLayout::CANVAS_WIDTH, 0.001f);
+		const float SlotW = ComputeStableMiniPositionTextSlotWidth(pTextRender, 6.0f * Scale * TextScale, Scale, WidthScale);
+		const SMusicPlayerMetrics Metrics = ComputeMusicPlayerMetrics(Layout, Width, Height, 0.0f, SlotW, SlotW, TextScale);
+		OutFont = 5.4f * Scale * TextScale;
+		// measure with fixed digits so the pill does not wobble every second
+		const std::string Reference = MusicPlayerReferenceDigits(Text);
+		const float TextW = pTextRender->TextWidth(OutFont, Reference.c_str(), -1, -1.0f);
+		const float PadX = 4.0f * Scale;
+		CUIRect Rect;
+		Rect.w = std::min(Width, TextW + PadX * 2.0f);
+		Rect.h = Metrics.m_CompactH;
+		Rect.x = std::clamp(Metrics.m_CompactRect.x + Metrics.m_CompactRect.w * 0.5f - Rect.w * 0.5f, 0.0f, std::max(0.0f, Width - Rect.w));
+		Rect.y = Metrics.m_CompactRect.y;
+		return Rect;
+	}
+
 	static bool IsPointInsideRect(const CUIRect &Rect, vec2 Pos, float Margin = 0.0f)
 	{
 		return Pos.x >= Rect.x - Margin && Pos.x <= Rect.x + Rect.w + Margin &&
@@ -3861,6 +3903,25 @@ public:
 			return;
 		}
 
+		if(MusicPlayerIdleSimple(m_Snapshot, false))
+		{
+			const float IdleH = HudLayout::CANVAS_HEIGHT;
+			const float IdleW = IdleH * pOwner->Graphics()->ScreenAspect();
+			const auto IdleLayout = HudLayout::Get(HudLayout::MODULE_MUSIC_PLAYER, IdleW, IdleH);
+			const SGameTimerDisplay IdleTimer = BuildGameTimerDisplay(pOwner->GameClient()->m_Snap.m_pGameInfoObj, pOwner->Client()->GameTick(g_Config.m_ClDummy), pOwner->Client()->GameTickSpeed(), false);
+			float IdleFont = 0.0f;
+			m_ExpandAnim = 0.0f;
+			m_HoverAnim = 0.0f;
+			m_CompactTextSlotWidthAnim = 0.0f;
+			m_LyricsTimerWidthAnim = 0.0f;
+			m_LyricsTimerHeightAnim = 0.0f;
+			m_HudReservation.m_Rect = MusicPlayerIdleRect(pOwner->TextRender(), IdleLayout, IdleW, IdleH, MusicPlayerTextScale(), MusicPlayerIdleText(IdleTimer), IdleFont);
+			m_HudReservation.m_Visible = true;
+			m_HudReservation.m_Active = true;
+			m_HudReservation.m_PushAmount = 1.0f;
+			return;
+		}
+
 		const float Height = HudLayout::CANVAS_HEIGHT;
 		const float Width = Height * pOwner->Graphics()->ScreenAspect();
 		const auto Layout = HudLayout::Get(HudLayout::MODULE_MUSIC_PLAYER, Width, Height);
@@ -4281,6 +4342,29 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 	const SGameTimerDisplay GameTimer = BuildGameTimerDisplay(GameClient()->m_Snap.m_pGameInfoObj, Client()->GameTick(g_Config.m_ClDummy), Client()->GameTickSpeed(), ForcePreview);
 	const float TextScale = MusicPlayerTextScale();
 	const float LayoutScale = std::clamp(Layout.m_Scale / 100.0f, 0.25f, 3.0f);
+
+	if(MusicPlayerIdleSimple(Snapshot, ForcePreview))
+	{
+		// Freedom: no track - an outlined pill with the time only
+		const std::string IdleText = MusicPlayerIdleText(GameTimer);
+		float IdleFont = 0.0f;
+		const CUIRect Pill = MusicPlayerIdleRect(TextRender(), Layout, Width, Height, TextScale, IdleText, IdleFont);
+		const float Border = 0.5f * LayoutScale;
+		const float Rounding = std::min(4.0f * LayoutScale, Pill.h * 0.4f);
+		const int OuterCorners = HudLayout::BackgroundCorners(IGraphics::CORNER_ALL, Pill.x - Border, Pill.y - Border, Pill.w + Border * 2.0f, Pill.h + Border * 2.0f, Width, Height);
+		const int InnerCorners = HudLayout::BackgroundCorners(IGraphics::CORNER_ALL, Pill.x, Pill.y, Pill.w, Pill.h, Width, Height);
+		Graphics()->DrawRect(Pill.x - Border, Pill.y - Border, Pill.w + Border * 2.0f, Pill.h + Border * 2.0f, ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f * ModuleAlpha), OuterCorners, Rounding + Border);
+		Graphics()->DrawRect(Pill.x, Pill.y, Pill.w, Pill.h, ColorRGBA(0.035f, 0.04f, 0.045f, 0.66f * ModuleAlpha), InnerCorners, Rounding);
+
+		const bool Warning = g_Config.m_FcMusicIdleTime == 1 && GameTimer.m_Valid && GameTimer.m_Warning;
+		ColorRGBA TextColor = Warning ? ColorRGBA(1.0f, 0.25f, 0.25f, GameTimer.m_Blink ? 0.5f : 1.0f) : ColorRGBA(0.92f, 0.93f, 0.95f, 0.95f);
+		TextColor.a *= ModuleAlpha;
+		TextRender()->TextColor(TextColor);
+		const float TextW = TextRender()->TextWidth(IdleFont, IdleText.c_str(), -1, -1.0f);
+		TextRender()->Text(Pill.x + (Pill.w - TextW) * 0.5f, Pill.y + (Pill.h - IdleFont) * 0.5f, IdleFont, IdleText.c_str(), -1.0f);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		return;
+	}
 	const float LayoutWidthScale = Width / std::max(HudLayout::CANVAS_WIDTH, 0.001f);
 	const float MiniTitleFont = 6.0f * LayoutScale * TextScale;
 	const bool LyricsEnabled = !ForcePreview && g_Config.m_BcMusicPlayerShowLyrics != 0;

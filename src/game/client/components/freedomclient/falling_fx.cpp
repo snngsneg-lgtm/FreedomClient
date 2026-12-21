@@ -4,6 +4,7 @@
 #include <base/str.h>
 
 #include <engine/graphics.h>
+#include <engine/image.h>
 #include <engine/shared/config.h>
 
 #include <game/client/gameclient.h>
@@ -16,6 +17,8 @@
 static constexpr int MAX_PARTICLES = 700;
 static constexpr float FADE_TIME = 1.4f;
 static constexpr float LAND_TIME = 0.65f; // from the falling pose to the lying one
+static constexpr float SPLASH_TIME = 0.3f; // a drop of a rain splash lives this long
+static constexpr float RAIN_SLANT = 0.42f; // rain falls to the right: x speed per y speed
 
 // soft start and soft stop
 static float SmoothStep(float t)
@@ -52,6 +55,29 @@ void CFallingFx::OnMapLoad()
 	m_HasLastView = false;
 }
 
+void CFallingFx::OnShutdown()
+{
+	Graphics()->UnloadTexture(&m_SoftFlakeTexture);
+}
+
+// a drop of rain hit something: a few tiny drops jump up and fall back
+void CFallingFx::Splash(vec2 Pos, vec2 Vel)
+{
+	const int Num = 2 + (int)(random_float() * 2.0f);
+	for(int i = 0; i < Num && (int)m_vParticles.size() < MAX_PARTICLES + 60; ++i)
+	{
+		SParticle P = {};
+		P.m_Kind = KIND_SPLASH;
+		P.m_Pos = Pos + vec2(0.0f, -1.0f);
+		P.m_Vel = vec2((random_float() - 0.5f) * 110.0f + Vel.x * 0.15f, -(70.0f + random_float() * 110.0f));
+		P.m_Size = 1.6f + random_float() * 1.0f;
+		P.m_Color = ColorRGBA(0.85f, 0.92f, 1.0f, 0.55f + random_float() * 0.3f);
+		P.m_Show = 1.0f;
+		P.m_OnTee = -1;
+		m_vParticles.push_back(P);
+	}
+}
+
 void CFallingFx::Spawn(int Kind, float Left, float Right, float YMin, float YMax)
 {
 	if((int)m_vParticles.size() >= MAX_PARTICLES)
@@ -72,14 +98,37 @@ void CFallingFx::Spawn(int Kind, float Left, float Right, float YMin, float YMax
 	P.m_CanHitTee = random_float() < 0.85f;
 	P.m_OnTee = -1;
 	P.m_TeeOffset = vec2(0.0f, 0.0f);
+	P.m_Dead = false;
 	P.m_Color = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
 	switch(Kind)
 	{
 	case KIND_SNOW:
-		P.m_Size = 7.0f + random_float() * 8.0f;
-		P.m_Vel = vec2(0.0f, 40.0f + random_float() * 35.0f);
-		P.m_RotSpeed = (random_float() - 0.5f) * 2.0f;
-		P.m_Rest = P.m_Size * 0.3f;
+		if(g_Config.m_FcFxBetterSnow)
+		{
+			// soft dots: mostly small, a few bigger and brighter
+			const float r = random_float();
+			P.m_Size = 3.2f + r * r * 4.8f;
+			P.m_Vel = vec2(0.0f, 42.0f + random_float() * 30.0f);
+			P.m_RotSpeed = 0.0f;
+			P.m_Rest = P.m_Size * 0.5f;
+			P.m_Color.a = 0.7f + 0.3f * r;
+		}
+		else
+		{
+			P.m_Size = 7.0f + random_float() * 8.0f;
+			P.m_Vel = vec2(0.0f, 40.0f + random_float() * 35.0f);
+			P.m_RotSpeed = (random_float() - 0.5f) * 2.0f;
+			P.m_Rest = P.m_Size * 0.3f;
+		}
+		break;
+	case KIND_RAIN:
+		// a thin streak (m_Size: its length), fast, slanted
+		P.m_Size = 16.0f + random_float() * 14.0f;
+		P.m_Vel.y = (820.0f + random_float() * 220.0f) * g_Config.m_FcFxRainSpeed / 100.0f;
+		P.m_Vel.x = P.m_Vel.y * RAIN_SLANT;
+		P.m_RotSpeed = 0.0f;
+		P.m_Rest = 0.0f;
+		P.m_Color = ColorRGBA(0.86f, 0.92f, 1.0f, 0.22f + random_float() * 0.22f);
 		break;
 	case KIND_LEAF:
 		P.m_Size = 22.0f + random_float() * 10.0f;
@@ -101,13 +150,13 @@ void CFallingFx::Spawn(int Kind, float Left, float Right, float YMin, float YMax
 void CFallingFx::FillArea(const float *pRates, float SpawnWidth, float x0, float x1, float y0, float y1)
 {
 	// steady state: as many per area as fall through it (rate / width / falling speed)
-	static const float s_aFallSpeed[3] = {57.0f, 50.0f, 260.0f};
+	const float aFallSpeed[NUM_FALLING_KINDS] = {57.0f, 50.0f, 260.0f, 930.0f * g_Config.m_FcFxRainSpeed / 100.0f};
 	const float Area = std::max(0.0f, x1 - x0) * std::max(0.0f, y1 - y0);
-	for(int Kind = 0; Kind < 3; ++Kind)
+	for(int Kind = 0; Kind < NUM_FALLING_KINDS; ++Kind)
 	{
 		if(pRates[Kind] <= 0.0f || SpawnWidth <= 0.0f)
 			continue;
-		const float Expected = pRates[Kind] / SpawnWidth / s_aFallSpeed[Kind] * Area;
+		const float Expected = pRates[Kind] / SpawnWidth / aFallSpeed[Kind] * Area;
 		int Count = (int)Expected;
 		if(random_float() < Expected - (float)Count)
 			++Count;
@@ -131,27 +180,48 @@ void CFallingFx::Update(float Delta, float Bottom, float ViewTop, float ViewH)
 	const float Wind = 18.0f * std::sin(m_Time * 0.13f) + 8.0f * std::sin(m_Time * 0.37f);
 	const float LieTime = (float)g_Config.m_FcFxLieTime;
 
-	// the tees: it falls on their heads too
+	// the tees: it falls on their heads too (fc_fx_on_tees: everybody, or the others but not you)
 	constexpr float TeeRadius = 16.0f;
+	const auto LandsOn = [&](int ClientId) {
+		if(g_Config.m_FcFxOnTees == 0)
+			return false;
+		if(g_Config.m_FcFxOnTees == 2 && (ClientId == GameClient()->m_aLocalIds[0] || ClientId == GameClient()->m_aLocalIds[1]))
+			return false;
+		return true;
+	};
 	int aTees[MAX_CLIENTS];
 	int NumTees = 0;
 	for(int i = 0; i < MAX_CLIENTS; ++i)
 	{
-		if(!GameClient()->m_Snap.m_aCharacters[i].m_Active)
+		if(!GameClient()->m_Snap.m_aCharacters[i].m_Active || !LandsOn(i))
 			continue;
 		const vec2 TeePos = GameClient()->m_aClients[i].m_RenderPos;
 		if(TeePos.y > ViewTop - 64.0f && TeePos.y < ViewTop + ViewH + 64.0f)
 			aTees[NumTees++] = i;
 	}
 
-	for(SParticle &P : m_vParticles)
+	// splashes are added while going through them: room for them, so P stays valid
+	m_vParticles.reserve(MAX_PARTICLES + 64);
+	const size_t NumBefore = m_vParticles.size();
+	for(size_t Index = 0; Index < NumBefore; ++Index)
 	{
+		SParticle &P = m_vParticles[Index];
+		if(P.m_Dead)
+			continue;
+		if(P.m_Kind == KIND_SPLASH)
+		{
+			P.m_LyingTime += Delta;
+			P.m_Vel.y += 900.0f * Delta;
+			P.m_Pos += P.m_Vel * Delta;
+			continue;
+		}
 		if(P.m_Lying)
 		{
 			P.m_LyingTime += Delta;
 			if(P.m_OnTee >= 0)
 			{
-				if(!GameClient()->m_Snap.m_aCharacters[P.m_OnTee].m_Active)
+				// gone, or landing on players got turned off: it falls off him and goes away
+				if(!GameClient()->m_Snap.m_aCharacters[P.m_OnTee].m_Active || !LandsOn(P.m_OnTee))
 				{
 					P.m_OnTee = -1;
 					P.m_LyingTime = std::max(P.m_LyingTime, LieTime);
@@ -178,11 +248,15 @@ void CFallingFx::Update(float Delta, float Bottom, float ViewTop, float ViewH)
 			P.m_Vel.y = 50.0f + 22.0f * std::sin(P.m_Phase * 2.0f);
 			P.m_Rot = 0.6f * std::sin(m_Time * 1.6f + P.m_Phase) + 0.3f;
 			break;
+		case KIND_RAIN:
+			P.m_Vel.x = P.m_Vel.y * RAIN_SLANT + Wind * 1.5f;
+			break;
 		default:
 			P.m_Vel.y = std::min(P.m_Vel.y + 520.0f * Delta, 430.0f);
 			P.m_Rot += P.m_RotSpeed * Delta;
 			break;
 		}
+		const bool Rain = P.m_Kind == KIND_RAIN;
 
 		// in small steps: no block surface is missed
 		const vec2 Move = P.m_Vel * Delta;
@@ -192,6 +266,11 @@ void CFallingFx::Update(float Delta, float Bottom, float ViewTop, float ViewH)
 			vec2 Next = P.m_Pos + Move / (float)Steps;
 			if(!P.m_Passing && pCollision->CheckPoint(Next.x, P.m_Pos.y) && !pCollision->CheckPoint(P.m_Pos))
 			{
+				if(Rain)
+				{
+					P.m_Dead = true; // into a wall
+					break;
+				}
 				Next.x = P.m_Pos.x; // a wall: it slides down along it
 				P.m_Vel.x = 0.0f;
 			}
@@ -208,11 +287,17 @@ void CFallingFx::Update(float Delta, float Bottom, float ViewTop, float ViewH)
 					P.m_Pos = Next;
 					continue;
 				}
+				if(Rain)
+				{
+					Splash(vec2(Next.x, Top), P.m_Vel);
+					P.m_Dead = true;
+					break;
+				}
 				Settle(P, Next, Top);
 				break;
 			}
 			// on the head of a tee (the upper half of him)
-			if(P.m_CanHitTee && !P.m_Passing)
+			if(P.m_CanHitTee && NumTees > 0 && !P.m_Passing)
 			{
 				const vec2 Foot = Next + vec2(0.0f, P.m_Rest);
 				int HitTee = -1;
@@ -227,6 +312,12 @@ void CFallingFx::Update(float Delta, float Bottom, float ViewTop, float ViewH)
 						Contact = TeePos + normalize(d) * TeeRadius;
 						break;
 					}
+				}
+				if(HitTee >= 0 && Rain)
+				{
+					Splash(Contact, P.m_Vel);
+					P.m_Dead = true;
+					break;
 				}
 				if(HitTee >= 0)
 				{
@@ -249,6 +340,10 @@ void CFallingFx::Update(float Delta, float Bottom, float ViewTop, float ViewH)
 	// gone: melted away, fallen out of the picture, far from the camera
 	const vec2 Center = GameClient()->m_Camera.m_Center;
 	m_vParticles.erase(std::remove_if(m_vParticles.begin(), m_vParticles.end(), [&](const SParticle &P) {
+		if(P.m_Dead)
+			return true;
+		if(P.m_Kind == KIND_SPLASH)
+			return P.m_LyingTime > SPLASH_TIME;
 		if(P.m_Lying)
 			return P.m_LyingTime > LieTime + FADE_TIME;
 		return P.m_Pos.y > Bottom + 200.0f || absolute(P.m_Pos.x - Center.x) > 3000.0f;
@@ -287,7 +382,8 @@ void CFallingFx::Settle(SParticle &P, vec2 At, float Surface)
 	else
 	{
 		P.m_LandRot1 = P.m_LandRot0;
-		P.m_Rest = P.m_Size * 0.12f;
+		// a soft flake stays a round dot on the block, the sprite flattens
+		P.m_Rest = g_Config.m_FcFxBetterSnow ? P.m_Size * 0.4f : P.m_Size * 0.12f;
 	}
 	P.m_Pos = vec2(At.x, Surface - P.m_Rest);
 }
@@ -327,6 +423,16 @@ void CFallingFx::RenderSnow(const SParticle &P, float Alpha, vec2 Scale, float L
 	const float CenterY = P.m_Lying ? mix(P.m_LandY0, P.m_Pos.y + P.m_Rest - H / 2.0f, Land) : P.m_Pos.y;
 	IGraphics::CQuadItem Item(P.m_Pos.x - W / 2.0f, CenterY - H / 2.0f, W, H);
 	Graphics()->QuadsDraw(&Item, 1);
+}
+
+void CFallingFx::RenderSoftSnow(const SParticle &P, float Alpha, float Scale, float Land)
+{
+	// the texture is a glow around a bright core: the quad is bigger than the flake
+	const float Q = P.m_Size * 2.6f * Scale;
+	const float CenterY = P.m_Lying ? mix(P.m_LandY0, P.m_Pos.y, Land) : P.m_Pos.y;
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, P.m_Color.a * Alpha);
+	IGraphics::CQuadItem Item(P.m_Pos.x - Q / 2.0f, CenterY - Q / 2.0f, Q, Q);
+	Graphics()->QuadsDrawTL(&Item, 1);
 }
 
 void CFallingFx::RenderLeaf(const SParticle &P, float Alpha, float Shrink)
@@ -495,18 +601,23 @@ void CFallingFx::OnRender()
 	// new ones above the picture (a bit wider, for the wind)
 	const float Amount = g_Config.m_FcFxAmount / 100.0f * ViewW / 1400.0f;
 	const int Type = g_Config.m_FcFxType;
-	const float aRates[3] = {
-		(Type == TYPE_SNOW || Type == TYPE_ALL) ? 40.0f * Amount : 0.0f,
+	const float aRates[NUM_FALLING_KINDS] = {
+		(Type == TYPE_SNOW || Type == TYPE_ALL) ? (g_Config.m_FcFxBetterSnow ? 52.0f : 40.0f) * Amount : 0.0f,
 		(Type == TYPE_LEAVES || Type == TYPE_ALL) ? 9.0f * Amount : 0.0f,
 		(Type == TYPE_BOTTLES || Type == TYPE_ALL) ? 1.0f * Amount : 0.0f,
+		Type == TYPE_RAIN ? 70.0f * Amount : 0.0f,
 	};
-	for(int Kind = 0; Kind < 3; ++Kind)
+	for(int Kind = 0; Kind < NUM_FALLING_KINDS; ++Kind)
 	{
 		m_aSpawnCredit[Kind] += aRates[Kind] * Delta;
 		while(m_aSpawnCredit[Kind] >= 1.0f)
 		{
 			m_aSpawnCredit[Kind] -= 1.0f;
-			Spawn(Kind, Left - ViewW * 0.2f, Left + ViewW * 1.2f, Top - 80.0f, Top - 20.0f);
+			// rain goes to the right a lot on its way down: it starts further left
+			if(Kind == KIND_RAIN)
+				Spawn(Kind, Left - ViewW * 0.6f, Left + ViewW * 1.05f, Top - 60.0f, Top - 10.0f);
+			else
+				Spawn(Kind, Left - ViewW * 0.2f, Left + ViewW * 1.2f, Top - 80.0f, Top - 20.0f);
 		}
 	}
 	// the camera moved (or just started): fill the new part of the picture like the falling would have
@@ -536,8 +647,34 @@ void CFallingFx::OnRender()
 		return P.m_Pos.x > Left - P.m_Size && P.m_Pos.x < Left + ViewW + P.m_Size && P.m_Pos.y > Top - P.m_Size && P.m_Pos.y < Top + ViewH + P.m_Size;
 	};
 
-	// snow: the game's snowflake
-	Graphics()->TextureSet(GameClient()->m_ExtrasSkin.m_SpriteParticleSnowflake);
+	// better snow: a soft round glow, made once
+	const bool BetterSnow = g_Config.m_FcFxBetterSnow;
+	if(BetterSnow && !m_SoftFlakeTexture.IsValid())
+	{
+		constexpr int Res = 32;
+		CImageInfo Image;
+		Image.m_Width = Res;
+		Image.m_Height = Res;
+		Image.m_Format = CImageInfo::FORMAT_RGBA;
+		Image.m_pData = static_cast<uint8_t *>(malloc(Res * Res * 4));
+		for(int y = 0; y < Res; ++y)
+			for(int x = 0; x < Res; ++x)
+			{
+				const float dx = (x + 0.5f) / Res * 2.0f - 1.0f, dy = (y + 0.5f) / Res * 2.0f - 1.0f;
+				const float r = std::sqrt(dx * dx + dy * dy);
+				// a bright core (the flake, r < 0.38) in a soft halo that fades out to the edge
+				const float Core = 1.0f - SmoothStep((r - 0.3f) / 0.12f);
+				const float Halo = 0.45f * std::pow(std::max(0.0f, 1.0f - r), 2.0f);
+				const float A = std::clamp(Core + Halo * (1.0f - Core), 0.0f, 1.0f);
+				uint8_t *pPixel = &Image.m_pData[(y * Res + x) * 4];
+				pPixel[0] = pPixel[1] = pPixel[2] = 255;
+				pPixel[3] = (uint8_t)round_to_int(A * 255.0f);
+			}
+		m_SoftFlakeTexture = Graphics()->LoadTextureRawMove(Image, 0, "freedom_soft_snowflake");
+	}
+
+	// snow: the game's snowflake, or the soft one
+	Graphics()->TextureSet(BetterSnow ? m_SoftFlakeTexture : GameClient()->m_ExtrasSkin.m_SpriteParticleSnowflake);
 	Graphics()->QuadsBegin();
 	for(const SParticle &P : m_vParticles)
 	{
@@ -545,6 +682,13 @@ void CFallingFx::OnRender()
 			continue;
 		const float Fade = FadeOf(P);
 		const float Show = P.m_Lying ? 1.0f : P.m_Show;
+		if(BetterSnow)
+		{
+			// it lands softly and melts away: smaller and see-through
+			const float Land = P.m_Lying ? SettleOf(P.m_LyingTime / LAND_TIME) : 0.0f;
+			RenderSoftSnow(P, (1.0f - Fade) * Show, 1.0f - 0.55f * Fade, Land);
+			continue;
+		}
 		// lying it flattens; going away it melts: flatter, wider, see-through
 		const float Land = P.m_Lying ? SettleOf(P.m_LyingTime / LAND_TIME) : 0.0f;
 		const vec2 Scale = P.m_Lying ? vec2(mix(1.0f, 1.1f, Land) + 0.35f * Fade, mix(1.0f, 0.6f, Land) * (1.0f - 0.8f * Fade)) : vec2(1.0f, 1.0f);
@@ -556,9 +700,32 @@ void CFallingFx::OnRender()
 	// leaves and bottles: shapes
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
+	// rain: thin streaks, see-through at the tail; the drops of the splashes
+	for(const SParticle &P : m_vParticles)
+	{
+		if(P.m_Kind == KIND_RAIN && !P.m_Dead && P.m_Show > 0.02f && Visible(P))
+		{
+			const vec2 Dir = normalize(P.m_Vel);
+			const vec2 Side = vec2(-Dir.y, Dir.x) * 0.7f;
+			const vec2 Head = P.m_Pos, Tail = P.m_Pos - Dir * P.m_Size;
+			const ColorRGBA HeadColor = P.m_Color.WithMultipliedAlpha(P.m_Show);
+			const ColorRGBA TailColor = HeadColor.WithAlpha(0.0f);
+			Graphics()->SetColor4(TailColor, TailColor, HeadColor, HeadColor);
+			const IGraphics::CFreeformItem Item(Tail.x - Side.x, Tail.y - Side.y, Tail.x + Side.x, Tail.y + Side.y, Head.x - Side.x, Head.y - Side.y, Head.x + Side.x, Head.y + Side.y);
+			Graphics()->QuadsDrawFreeform(&Item, 1);
+		}
+		else if(P.m_Kind == KIND_SPLASH && Visible(P))
+		{
+			const float Life = 1.0f - std::clamp(P.m_LyingTime / SPLASH_TIME, 0.0f, 1.0f);
+			Graphics()->SetColor(P.m_Color.WithMultipliedAlpha(Life));
+			const float S = P.m_Size;
+			IGraphics::CQuadItem Item(P.m_Pos.x - S / 2.0f, P.m_Pos.y - S / 2.0f, S, S);
+			Graphics()->QuadsDrawTL(&Item, 1);
+		}
+	}
 	for(SParticle &P : m_vParticles)
 	{
-		if(P.m_Kind == KIND_SNOW || !Visible(P) || (!P.m_Lying && P.m_Show < 0.02f))
+		if((P.m_Kind != KIND_LEAF && P.m_Kind != KIND_BOTTLE) || !Visible(P) || (!P.m_Lying && P.m_Show < 0.02f))
 			continue;
 		const float Fade = FadeOf(P);
 		const float Show = P.m_Lying ? 1.0f : P.m_Show;

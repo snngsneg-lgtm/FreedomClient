@@ -42,6 +42,7 @@
 #include "components/bestclient/show_points.h"
 #include "components/bestclient/snap_tap.h"
 #include "components/bestclient/process_priority.h"
+#include "components/bestclient/rollback_demo.h"
 #include "components/bestclient/twitch_chat.h"
 #include "components/binds.h"
 #include "components/broadcast.h"
@@ -221,6 +222,7 @@ public:
 	CSnowInput m_SnowInput;
 	COptimizer m_Optimizer;
 	CProcessPriority m_ProcessPriority;
+	CRollbackDemo m_RollbackDemo; // bestclient
 	CTwitchChat m_TwitchChat;
 	CCursorTrail m_CursorTrail; // bestclient
 	CSnapTap m_SnapTap; // bestclient
@@ -864,6 +866,10 @@ public:
 	void LoadParticlesSkin(const char *pPath, bool AsDir = false);
 	void LoadHudSkin(const char *pPath, bool AsDir = false);
 	void LoadExtrasSkin(const char *pPath, bool AsDir = false);
+	// Freedom (as in BestClient): nameplate direction arrow from assets/arrow/<name>.png or assets/arrow/<name>/arrow.png
+	void LoadArrowAsset(const char *pName);
+	IGraphics::CTextureHandle ArrowTexture() const;
+	IGraphics::CTextureHandle m_ArrowAssetTexture;
 
 	struct SClientGameSkin
 	{

@@ -6,6 +6,8 @@
 #include <base/thread.h>
 #include <base/time.h>
 
+#include <iterator>
+
 #include <engine/shared/config.h>
 
 #if defined(CONF_FAMILY_WINDOWS)
@@ -88,7 +90,8 @@ void CProcessPriority::SetDiscordProcessesNormalPriority()
 	Entry.dwSize = sizeof(Entry);
 
 	int Changed = 0;
-	int Failed = 0;
+	int NewlyDenied = 0;
+	std::unordered_set<unsigned long> Alive;
 
 	if(Process32First(hSnapshot, &Entry))
 	{
@@ -96,33 +99,43 @@ void CProcessPriority::SetDiscordProcessesNormalPriority()
 		{
 			if(!IsDiscordProcessName(Entry.szExeFile))
 				continue;
-
-			HANDLE hProcess = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Entry.th32ProcessID);
-			if(!hProcess)
-				hProcess = OpenProcess(PROCESS_SET_INFORMATION, FALSE, Entry.th32ProcessID);
-			if(!hProcess)
-			{
-				Failed++;
+			const DWORD Pid = Entry.th32ProcessID;
+			Alive.insert(Pid);
+			if(m_DiscordDeniedPids.count(Pid))
 				continue;
-			}
 
-			// Only touch processes that are not normal already (Discord raises some of them)
-			const DWORD Current = GetPriorityClass(hProcess);
-			if(Current != NORMAL_PRIORITY_CLASS)
+			// look first (any process allows that), change only what is not normal already:
+			// most Discord processes are normal, and the elevated ones refuse to be changed
+			HANDLE hQuery = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Pid);
+			if(hQuery)
 			{
-				if(SetPriorityClass(hProcess, NORMAL_PRIORITY_CLASS))
-					Changed++;
-				else
-					Failed++;
+				const DWORD Current = GetPriorityClass(hQuery);
+				CloseHandle(hQuery);
+				if(Current == NORMAL_PRIORITY_CLASS)
+					continue;
 			}
 
-			CloseHandle(hProcess);
+			HANDLE hProcess = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Pid);
+			if(hProcess && SetPriorityClass(hProcess, NORMAL_PRIORITY_CLASS))
+				Changed++;
+			else
+			{
+				m_DiscordDeniedPids.insert(Pid);
+				NewlyDenied++;
+			}
+			if(hProcess)
+				CloseHandle(hProcess);
 		} while(Process32Next(hSnapshot, &Entry));
 	}
 
 	CloseHandle(hSnapshot);
-	if(Changed > 0 || Failed > 0)
-		log_info("freedomclient", "Discord process priority: set to normal=%d failed=%d", Changed, Failed);
+	// forget processes that are gone (a pid can be used again by a new process)
+	for(auto It = m_DiscordDeniedPids.begin(); It != m_DiscordDeniedPids.end();)
+		It = Alive.count(*It) ? std::next(It) : m_DiscordDeniedPids.erase(It);
+	if(Changed > 0)
+		log_info("freedomclient", "Discord process priority: %d set to normal", Changed);
+	if(NewlyDenied > 0)
+		log_info("freedomclient", "Discord process priority: %d process(es) can not be changed without administrator rights, skipped", NewlyDenied);
 #endif
 }
 

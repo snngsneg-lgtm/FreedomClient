@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <unordered_set>
 
 class CProcessPriority : public CComponent
 {
@@ -22,6 +23,9 @@ class CProcessPriority : public CComponent
 	std::atomic_bool m_DiscordPriorityThreadRunning{false};
 	void *m_pDiscordPriorityThread = nullptr;
 	int m_LastDiscordSetting = -1;
+	// Discord processes Windows does not let us change (elevated ones): not tried again, logged once
+	// (only the priority thread touches it, and only one runs at a time)
+	std::unordered_set<unsigned long> m_DiscordDeniedPids;
 
 	// -1 = not applied yet, otherwise the last applied fc_high_process_priority value
 	int m_AppliedHighPriority = -1;

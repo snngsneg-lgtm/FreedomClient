@@ -44,6 +44,7 @@ void CChat::CLine::Reset(CChat &This)
 	This.Graphics()->DeleteQuadContainer(m_QuadContainerIndex);
 	m_Initialized = false;
 	m_Time = 0;
+	m_WallTime = 0;
 	m_aText[0] = '\0';
 	m_aName[0] = '\0';
 	m_Friend = false;
@@ -288,18 +289,18 @@ int CChat::LineAt(vec2 Pos) const
 
 void CChat::ContextMenuRect(float *pX, float *pY, float *pW, float *pItemH) const
 {
-	*pItemH = FontSize() * 1.7f;
-	*pW = FontSize() * 9.0f;
+	*pItemH = FontSize() * 2.3f;
+	*pW = FontSize() * 13.0f;
 	const vec2 Screen = ChatScreenSize();
 	*pX = std::clamp(m_ContextPos.x, 0.0f, Screen.x - *pW);
-	*pY = std::clamp(m_ContextPos.y, 0.0f, Screen.y - *pItemH * 2.0f);
+	*pY = std::clamp(m_ContextPos.y, 0.0f, Screen.y - *pItemH * NUM_CONTEXT_ITEMS);
 }
 
 int CChat::ContextItemAt(vec2 Pos) const
 {
 	float X, Y, W, ItemH;
 	ContextMenuRect(&X, &Y, &W, &ItemH);
-	if(Pos.x < X || Pos.x > X + W || Pos.y < Y || Pos.y >= Y + ItemH * 2.0f)
+	if(Pos.x < X || Pos.x > X + W || Pos.y < Y || Pos.y >= Y + ItemH * NUM_CONTEXT_ITEMS)
 		return -1;
 	return (int)((Pos.y - Y) / ItemH);
 }
@@ -346,7 +347,7 @@ bool CChat::OnInput(const IInput::CEvent &Event)
 			const int Item = ContextItemAt(ChatMousePos());
 			const bool FromPlayer = Line.m_ClientId >= 0 && Line.m_ClientId < MAX_CLIENTS && Line.m_aName[0] != '\0';
 			const char *pName = FromPlayer && GameClient()->m_aClients[Line.m_ClientId].m_aName[0] != '\0' ? GameClient()->m_aClients[Line.m_ClientId].m_aName : Line.m_aName;
-			if(Item == 0)
+			if(Item == CONTEXT_COPY)
 			{
 				char aText[MAX_CHAT_LENGTH + 128];
 				if(FromPlayer)
@@ -355,7 +356,17 @@ bool CChat::OnInput(const IInput::CEvent &Event)
 					str_copy(aText, Line.m_aText);
 				Input()->SetClipboardText(aText);
 			}
-			else if(Item == 1 && FromPlayer)
+			else if(Item == CONTEXT_COPY_LOG)
+			{
+				// as the line in the console (F1): "2026-12-21 21:18:32 I chat/all: name: text"
+				const char *pFrom = Line.m_Whisper ? "chat/whisper" : Line.m_Team ? "chat/team" : Line.m_ClientId == SERVER_MSG ? "chat/server" : Line.m_ClientId == CLIENT_MSG ? "chat/client" : "chat/all";
+				char aTime[32];
+				str_timestamp_ex((time_t)(Line.m_WallTime > 0 ? Line.m_WallTime : time_timestamp()), aTime, sizeof(aTime), TimestampFormat::SPACE);
+				char aText[MAX_CHAT_LENGTH + 192];
+				str_format(aText, sizeof(aText), "%s I %s: %s%s%s", aTime, pFrom, Line.m_aName, Line.m_ClientId >= 0 ? ": " : "", Line.m_aText);
+				Input()->SetClipboardText(aText);
+			}
+			else if(Item == CONTEXT_REPLY && FromPlayer)
 			{
 				char aReply[128];
 				str_format(aReply, sizeof(aReply), "%s: ", pName);
@@ -915,6 +926,7 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 		TextRender()->DeleteTextContainer(PreviousLine.m_TextContainerIndex);
 		Graphics()->DeleteQuadContainer(PreviousLine.m_QuadContainerIndex);
 		PreviousLine.m_Time = time();
+		PreviousLine.m_WallTime = time_timestamp();
 		PreviousLine.m_aYOffset[0] = -1.0f;
 		PreviousLine.m_aYOffset[1] = -1.0f;
 
@@ -928,6 +940,7 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 	CurrentLine.Reset(*this);
 	CurrentLine.m_Initialized = true;
 	CurrentLine.m_Time = time();
+	CurrentLine.m_WallTime = time_timestamp();
 	CurrentLine.m_aYOffset[0] = -1.0f;
 	CurrentLine.m_aYOffset[1] = -1.0f;
 	CurrentLine.m_ClientId = ClientId;
@@ -1663,19 +1676,25 @@ void CChat::OnRender()
 			const bool FromPlayer = Line.m_ClientId >= 0 && Line.m_aName[0] != '\0';
 			float MenuX, MenuY, MenuW, ItemH;
 			ContextMenuRect(&MenuX, &MenuY, &MenuW, &ItemH);
-			Graphics()->DrawRect(MenuX, MenuY, MenuW, ItemH * 2.0f, ColorRGBA(0.08f, 0.08f, 0.1f, 0.92f), IGraphics::CORNER_ALL, 3.0f);
-			const char *apItems[2] = {Russian ? "Копировать" : "Copy", Russian ? "Ответить" : "Reply"};
+			const float Rounding = ItemH * 0.3f;
+			Graphics()->DrawRect(MenuX, MenuY, MenuW, ItemH * NUM_CONTEXT_ITEMS, ColorRGBA(0.08f, 0.08f, 0.1f, 0.92f), IGraphics::CORNER_ALL, Rounding);
+			const char *apItems[NUM_CONTEXT_ITEMS] = {Russian ? "Копировать" : "Copy", Russian ? "Копировать лог" : "Copy log", Russian ? "Ответить" : "Reply"};
 			const int Hovered = ContextItemAt(Mouse);
-			for(int Item = 0; Item < 2; ++Item)
+			const float ItemFont = FontSize() * 1.2f;
+			for(int Item = 0; Item < NUM_CONTEXT_ITEMS; ++Item)
 			{
-				const bool Enabled = Item == 0 || FromPlayer;
+				const bool Enabled = Item != CONTEXT_REPLY || FromPlayer;
 				if(Hovered == Item && Enabled)
-					Graphics()->DrawRect(MenuX, MenuY + ItemH * Item, MenuW, ItemH, ColorRGBA(1.0f, 1.0f, 1.0f, 0.9f), IGraphics::CORNER_NONE, 0.0f);
+				{
+					// the highlight keeps the rounded corners of the menu at its top and bottom
+					const int Corners = Item == 0 ? IGraphics::CORNER_T : (Item == NUM_CONTEXT_ITEMS - 1 ? IGraphics::CORNER_B : IGraphics::CORNER_NONE);
+					Graphics()->DrawRect(MenuX, MenuY + ItemH * Item, MenuW, ItemH, ColorRGBA(1.0f, 1.0f, 1.0f, 0.9f), Corners, Rounding);
+				}
 				const ColorRGBA ItemColor = !Enabled ? ColorRGBA(1.0f, 1.0f, 1.0f, 0.35f) : (Hovered == Item ? ColorRGBA(0.05f, 0.05f, 0.07f, 1.0f) : ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
 				TextRender()->TextColor(ItemColor);
 				if(Hovered == Item && Enabled)
 					TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
-				TextRender()->Text(MenuX + FontSize() * 0.6f, MenuY + ItemH * Item + (ItemH - FontSize()) / 2.0f, FontSize(), apItems[Item], -1.0f);
+				TextRender()->Text(MenuX + ItemFont * 0.7f, MenuY + ItemH * Item + (ItemH - ItemFont) / 2.0f, ItemFont, apItems[Item], -1.0f);
 				TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
 			}
 			TextRender()->TextColor(TextRender()->DefaultTextColor());

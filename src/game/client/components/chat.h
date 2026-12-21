@@ -49,6 +49,7 @@ class CChat : public CComponent
 
 		bool m_Initialized;
 		int64_t m_Time;
+		int64_t m_WallTime; // Freedom: unix time of the message (copy as a log line)
 		float m_aYOffset[2];
 		int m_ClientId;
 		int m_TeamNumber;
@@ -188,6 +189,14 @@ class CChat : public CComponent
 	vec2 ChatMousePos() const;
 	int LineAt(vec2 Pos) const;
 	int ContextItemAt(vec2 Pos) const;
+	// Freedom: the right click menu of a chat line: copy, copy as the log line (F1), reply
+	enum
+	{
+		CONTEXT_COPY = 0,
+		CONTEXT_COPY_LOG,
+		CONTEXT_REPLY,
+		NUM_CONTEXT_ITEMS,
+	};
 	void ContextMenuRect(float *pX, float *pY, float *pW, float *pItemH) const;
 	int NumLines() const;
 	void StoreSave(const char *pText);

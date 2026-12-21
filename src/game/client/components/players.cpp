@@ -6,6 +6,7 @@
 #include <base/color.h>
 #include <base/dbg.h>
 #include <base/math.h>
+#include <base/time.h>
 
 #include <engine/client/enums.h>
 #include <engine/demo.h>
@@ -898,14 +899,19 @@ void CPlayers::RenderPlayer(
 			float DrawProgress = 1.0f;
 			if(ClientId >= 0 && ClientId < MAX_CLIENTS)
 			{
-				const float Now = Client()->LocalTime();
+				// the system clock: Client()->LocalTime() starts at 0 again on every join, and a weapon
+				// change from before would then look like it is still being drawn (hidden in the body)
+				const int64_t Now = time_get();
 				if(m_aDrawWeapon[ClientId] != Player.m_Weapon)
 				{
-					m_aDrawWeaponTime[ClientId] = m_aDrawWeapon[ClientId] == -1 ? -100.0f : Now; // not when the player appears
+					m_aDrawWeaponTime[ClientId] = m_aDrawWeapon[ClientId] == -1 ? 0 : Now; // not when the player appears
 					m_aDrawWeapon[ClientId] = Player.m_Weapon;
 				}
-				if(g_Config.m_FcWeaponDrawAnim)
-					DrawProgress = std::clamp((Now - m_aDrawWeaponTime[ClientId]) / (std::max(g_Config.m_FcWeaponDrawAnimTime, 1) / 1000.0f), 0.0f, 1.0f);
+				if(g_Config.m_FcWeaponDrawAnim && m_aDrawWeaponTime[ClientId] > 0)
+				{
+					const double Seconds = (Now - m_aDrawWeaponTime[ClientId]) / (double)time_freq();
+					DrawProgress = std::clamp((float)(Seconds / (std::max(g_Config.m_FcWeaponDrawAnimTime, 1) / 1000.0)), 0.0f, 1.0f);
+				}
 			}
 			const float DrawSlide = 1.0f - (1.0f - DrawProgress) * (1.0f - DrawProgress) * (1.0f - DrawProgress); // ease out
 			const float DrawBack = 1.0f + 2.70158f * std::pow(DrawProgress - 1.0f, 3.0f) + 1.70158f * std::pow(DrawProgress - 1.0f, 2.0f); // ease out back
@@ -1154,6 +1160,17 @@ void CPlayers::RenderPlayer(
 	}
 
 	RenderTools()->RenderTee(&State, &RenderInfo, Player.m_Emote, Direction, Position, Alpha, Local);
+
+	// Freedom (BestClient bc_show_real_hitbox): a dot at the center of the real hitbox of your tee
+	if(g_Config.m_BcShowRealHitbox && ClientId >= 0 && ClientId == GameClient()->m_aLocalIds[g_Config.m_ClDummy] && !GameClient()->m_Snap.m_SpecInfo.m_Active)
+	{
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(color_cast<ColorRGBA>(ColorHSLA(g_Config.m_BcShowRealHitboxColor, true)).WithMultipliedAlpha(Alpha));
+		Graphics()->DrawCircle(Position.x, Position.y, 2.0f, 12);
+		Graphics()->QuadsEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
 
 	float TeeAnimScale, TeeBaseSize;
 	CRenderTools::GetRenderTeeAnimScaleAndBaseSize(&RenderInfo, TeeAnimScale, TeeBaseSize);
@@ -1484,7 +1501,7 @@ void CPlayers::CreateSpectatorTeeRenderInfo()
 void CPlayers::OnInit()
 {
 	std::fill(std::begin(m_aDrawWeapon), std::end(m_aDrawWeapon), -1);
-	std::fill(std::begin(m_aDrawWeaponTime), std::end(m_aDrawWeaponTime), -100.0f);
+	std::fill(std::begin(m_aDrawWeaponTime), std::end(m_aDrawWeaponTime), 0);
 	m_WeaponEmoteQuadContainerIndex = Graphics()->CreateQuadContainer(false);
 
 	Graphics()->SetColor(1.f, 1.f, 1.f, 1.f);

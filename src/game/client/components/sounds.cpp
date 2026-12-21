@@ -4,11 +4,14 @@
 #include "sounds.h"
 
 #include <base/mem.h>
+#include <base/str.h>
+#include <base/thread.h>
 #include <base/time.h>
 
 #include <engine/engine.h>
 #include <engine/shared/config.h>
 #include <engine/sound.h>
+#include <engine/storage.h>
 
 #include <generated/client_data.h>
 
@@ -22,6 +25,44 @@ CSoundLoading::CSoundLoading(CGameClient *pGameClient, bool Render) :
 	m_Render(Render)
 {
 	Abortable(true);
+	str_copy(m_aPack, g_Config.m_SndPack);
+}
+
+// Freedom (sound packs as in BestClient): a pack is a folder assets/audio/<pack>/ that holds the sound
+// files under their original names (wp_hammer_swing-01.wv, or audio/wp_hammer_swing-01.wv); an .opus file
+// with the same name is also taken. A sound the pack does not have stays the original one.
+int CSoundLoading::LoadSample(const char *pFilename)
+{
+	ISound *pSound = m_pGameClient->Sound();
+	if(m_aPack[0] != '\0' && str_comp(m_aPack, "default") != 0)
+	{
+		IStorage *pStorage = m_pGameClient->Storage();
+		const char *pShort = str_startswith(pFilename, "audio/");
+		const char *apNames[] = {pShort != nullptr ? pShort : pFilename, pFilename};
+		for(const char *pName : apNames)
+		{
+			char aPath[IO_MAX_PATH_LENGTH];
+			str_format(aPath, sizeof(aPath), "assets/audio/%s/%s", m_aPack, pName);
+			if(pStorage->FileExists(aPath, IStorage::TYPE_ALL))
+			{
+				const int Id = pSound->LoadWV(aPath);
+				if(Id >= 0)
+					return Id;
+			}
+			if(str_endswith(aPath, ".wv"))
+			{
+				aPath[str_length(aPath) - 3] = '\0';
+				str_append(aPath, ".opus");
+				if(pStorage->FileExists(aPath, IStorage::TYPE_ALL))
+				{
+					const int Id = pSound->LoadOpus(aPath);
+					if(Id >= 0)
+						return Id;
+				}
+			}
+		}
+	}
+	return pSound->LoadWV(pFilename);
 }
 
 void CSoundLoading::Run()
@@ -36,7 +77,7 @@ void CSoundLoading::Run()
 			if(State() == IJob::STATE_ABORTED)
 				return;
 
-			int Id = m_pGameClient->Sound()->LoadWV(g_pData->m_aSounds[s].m_aSounds[i].m_pFilename);
+			int Id = LoadSample(g_pData->m_aSounds[s].m_aSounds[i].m_pFilename);
 			g_pData->m_aSounds[s].m_aSounds[i].m_Id = Id;
 			// try to render a frame
 			if(m_Render)
@@ -106,6 +147,7 @@ void CSounds::OnInit()
 {
 	UpdateChannels();
 	ClearQueue();
+	m_SamplesInit = true;
 
 	// load sounds
 	if(g_Config.m_ClThreadsoundloading)
@@ -119,6 +161,43 @@ void CSounds::OnInit()
 	{
 		CSoundLoading(GameClient(), true).Run();
 		m_WaitForSoundJob = false;
+	}
+}
+
+void CSounds::ReloadSamples()
+{
+	// the config sets snd_pack before OnInit loaded anything
+	if(!m_SamplesInit)
+		return;
+	// let a loading that still runs finish first, it writes the sample ids
+	if(m_pSoundJob)
+	{
+		while(m_pSoundJob->State() == IJob::STATE_QUEUED || m_pSoundJob->State() == IJob::STATE_RUNNING)
+			thread_yield();
+		m_pSoundJob = nullptr;
+	}
+	m_WaitForSoundJob = false;
+
+	Sound()->StopAll();
+	ClearQueue();
+	for(int s = 0; s < g_pData->m_NumSounds; s++)
+	{
+		for(int i = 0; i < g_pData->m_aSounds[s].m_NumSounds; i++)
+		{
+			Sound()->UnloadSample(g_pData->m_aSounds[s].m_aSounds[i].m_Id);
+			g_pData->m_aSounds[s].m_aSounds[i].m_Id = -1;
+		}
+	}
+
+	if(g_Config.m_ClThreadsoundloading)
+	{
+		m_pSoundJob = std::make_shared<CSoundLoading>(GameClient(), false);
+		GameClient()->Engine()->AddJob(m_pSoundJob);
+		m_WaitForSoundJob = true;
+	}
+	else
+	{
+		CSoundLoading(GameClient(), false).Run();
 	}
 }
 

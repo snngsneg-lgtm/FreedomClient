@@ -1237,6 +1237,8 @@ set(EXPECTED_DATA
   # tidy-alphabetical-start
   announcement.txt
   arrow.png
+  assets/arrow/readme.txt
+  assets/audio/readme.txt
   assets/entities/comfort/ddnet.png
   assets/entities/license.txt
   assets/game/game_06.png
@@ -2761,6 +2763,7 @@ if(CLIENT)
     sqlite.cpp
     steam.cpp
     text.cpp
+    tile_shader_format.h
     updater.cpp
     updater.h
     video.cpp
@@ -2807,6 +2810,8 @@ if(CLIENT)
     components/bestclient/snap_tap.h
     components/bestclient/process_priority.cpp
     components/bestclient/process_priority.h
+    components/bestclient/rollback_demo.cpp
+    components/bestclient/rollback_demo.h
     components/bestclient/ui_theme/style.h
     components/bestclient/ui_theme/ui_font.cpp
     components/bestclient/ui_theme/ui_font.h

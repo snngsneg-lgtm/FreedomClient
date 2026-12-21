@@ -14,6 +14,8 @@ class CSoundLoading : public IJob
 {
 	CGameClient *m_pGameClient;
 	bool m_Render;
+	char m_aPack[64]; // Freedom: snd_pack when the loading started
+	int LoadSample(const char *pFilename);
 
 public:
 	CSoundLoading(CGameClient *pGameClient, bool Render);
@@ -37,6 +39,7 @@ class CSounds : public CComponent
 	int64_t m_QueueWaitTime;
 	std::shared_ptr<CSoundLoading> m_pSoundJob;
 	bool m_WaitForSoundJob;
+	bool m_SamplesInit = false;
 
 	void UpdateChannels();
 	int GetSampleId(int SetId);
@@ -64,6 +67,8 @@ public:
 	void OnRender() override;
 
 	void ClearQueue();
+	// Freedom: unloads the game sounds and loads them again (from the snd_pack folder, see CSoundLoading)
+	void ReloadSamples();
 	void Enqueue(int Channel, int SetId);
 	void Play(int Channel, int SetId, float Volume);
 	void PlayAt(int Channel, int SetId, float Volume, vec2 Position);

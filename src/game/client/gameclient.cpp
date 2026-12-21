@@ -201,6 +201,7 @@ void CGameClient::OnConsoleInit()
 					      &m_GameConsole,
 					      &m_MenuBackground,
 					      &m_ProcessPriority,
+					      &m_RollbackDemo, // bestclient
 					      &m_TwitchChat,
 					      &m_CursorTrail, // bestclient
 					      &m_SnapTap, // bestclient
@@ -468,6 +469,11 @@ void CGameClient::OnInit()
 			LoadHudSkin(g_Config.m_ClAssetHud);
 		else if(i == IMAGE_EXTRAS)
 			LoadExtrasSkin(g_Config.m_ClAssetExtras);
+		else if(i == IMAGE_ARROW)
+		{
+			g_pData->m_aImages[i].m_Id = Graphics()->LoadTexture(g_pData->m_aImages[i].m_pFilename, IStorage::TYPE_ALL);
+			LoadArrowAsset(g_Config.m_ClAssetArrow);
+		}
 		else if(g_pData->m_aImages[i].m_pFilename[0] == '\0') // handle special null image without filename
 			g_pData->m_aImages[i].m_Id = IGraphics::CTextureHandle();
 		else
@@ -5632,6 +5638,34 @@ void CGameClient::LoadHudSkin(const char *pPath, bool AsDir)
 	ImgInfo.Free();
 	if(FallbackImgInfo.has_value())
 		FallbackImgInfo.value().Free();
+}
+
+void CGameClient::LoadArrowAsset(const char *pName)
+{
+	Graphics()->UnloadTexture(&m_ArrowAssetTexture);
+	m_ArrowAssetTexture = IGraphics::CTextureHandle();
+	if(pName[0] == '\0' || str_comp(pName, "default") == 0)
+		return;
+
+	char aPath[IO_MAX_PATH_LENGTH];
+	str_format(aPath, sizeof(aPath), "assets/arrow/%s.png", pName);
+	if(!Storage()->FileExists(aPath, IStorage::TYPE_ALL))
+		str_format(aPath, sizeof(aPath), "assets/arrow/%s/arrow.png", pName);
+	if(!Storage()->FileExists(aPath, IStorage::TYPE_ALL))
+	{
+		log_error("gameclient", "Arrow asset '%s' not found, using the default arrow", pName);
+		return;
+	}
+	IGraphics::CTextureHandle Texture = Graphics()->LoadTexture(aPath, IStorage::TYPE_ALL);
+	if(Texture.IsValid() && !Texture.IsNullTexture())
+		m_ArrowAssetTexture = Texture;
+}
+
+IGraphics::CTextureHandle CGameClient::ArrowTexture() const
+{
+	if(m_ArrowAssetTexture.IsValid() && !m_ArrowAssetTexture.IsNullTexture())
+		return m_ArrowAssetTexture;
+	return g_pData->m_aImages[IMAGE_ARROW].m_Id;
 }
 
 void CGameClient::LoadExtrasSkin(const char *pPath, bool AsDir)

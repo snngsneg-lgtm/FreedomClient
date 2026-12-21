@@ -15,8 +15,10 @@
 // Freedom: run statistics (fc_run_stats); in a team for everyone of it, in team 0 only for you. A run starts when the race
 // starts (crossing the start line) and ends with the reset (kill), the finish or leaving.
 // The counting follows the method of the Impact system of AMF Client (an own implementation of it):
-// - save: a teammate held a frozen player with his hook, the hook moved him, then he got unfrozen and stayed
-//   unfrozen and alive for 0.7 s (a player who was going to get out alone, standing on a block, is not a save);
+// - save: a teammate held a frozen player with his hook and the hook moved him, or his hammer unfroze him (the
+//   server unfreezes a hammered tee), then he got unfrozen; a player who was going to get out alone, standing on a
+//   block, is not saved. The save is shown right at the unfreeze and taken back when he is frozen again or dies
+//   within 0.7 s;
 // - aled: such a save where the saver's hammer hit came 0..2 ticks before the unfreeze, through a freeze barrier
 //   between them (neither of them on freeze, on opposite sides of it, or a diagonal freeze pinch);
 // - fall: a freeze that did not end by itself: stuck in freeze (the freeze got refreshed), killed while
@@ -75,6 +77,7 @@ private:
 	int m_RunStartTick = -1;
 	int m_LastRaceTick = -1;
 	int m_Team = 0;
+	int m_RunSerial = 0; // counts the runs: a save is taken back only in the run it was counted in
 	int m_aPlayerIndex[MAX_CLIENTS]; // client id -> index in m_Current.m_vPlayers, -1 none
 
 	// a teammate holding a frozen player with his hook
@@ -93,6 +96,7 @@ private:
 	struct STrack
 	{
 		bool m_Valid = false;
+		int m_Tick = -1; // of the snapshot below
 		bool m_Frozen = false;
 		bool m_Deep = false;
 		int m_FreezeStart = -1;
@@ -106,6 +110,10 @@ private:
 		int m_RestoreTick = -1;
 		int m_Saver = -1;
 		bool m_Aled = false;
+		// the save is counted at the unfreeze; until it is sure (0.7 s) it can be taken back
+		bool m_Credited = false;
+		bool m_CreditedFall = false;
+		int m_CreditRun = -1;
 		std::vector<SInteraction> m_vInteractions;
 	};
 	STrack m_aTrack[MAX_CLIENTS];
@@ -114,6 +122,7 @@ private:
 	bool IsFreezeTile(int TileX, int TileY, int Team) const;
 	bool WouldGetOutAlone(const STrack &Track, int Team) const;
 	bool AledGeometry(vec2 ActorPos, vec2 TargetPos, int Team) const;
+	void CreditSave(STrack &Track, int Target, int Sign);
 
 	std::vector<SRun> m_vHistory;
 

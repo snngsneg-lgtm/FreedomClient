@@ -2,6 +2,7 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 
 #include "graphics_threaded.h"
+#include "tile_shader_format.h"
 
 #include <base/dbg.h>
 #include <base/detect.h>
@@ -2311,6 +2312,18 @@ int CGraphics_Threaded::IssueInit()
 		m_GLTextBufferingEnabled = (m_GLQuadContainerBufferingEnabled && m_pBackend->HasTextBuffering());
 		m_GLUses2DTextureArrays = m_pBackend->Uses2DTextureArrays();
 		m_GLHasTextureArraysSupport = m_pBackend->HasTextureArraysSupport();
+		// Freedom: which form the tile shaders in the data folder read (the Vulkan backend looks at the same file)
+		{
+			const bool Vulkan = str_comp_nocase(g_Config.m_GfxBackend, "Vulkan") == 0;
+			void *pData = nullptr;
+			unsigned Size = 0;
+			if(m_pStorage->ReadFile(Vulkan ? "shader/vulkan/tile_textured.vert.spv" : "shader/tile.vert", IStorage::TYPE_ALL, &pData, &Size))
+			{
+				m_TileTexCoordsAsBytes = Vulkan ? TileShaderFormat::SpirvUsesBytes(pData, Size) : TileShaderFormat::GlslUsesBytes(pData, Size);
+				free(pData);
+			}
+			log_info("gfx", "tile shaders read the texture coordinates as %s", m_TileTexCoordsAsBytes ? "bytes" : "floats");
+		}
 		m_ScreenHiDPIScale = m_ScreenWidth / (float)g_Config.m_GfxScreenWidth;
 		m_ScreenRefreshRate = g_Config.m_GfxScreenRefreshRate;
 	}

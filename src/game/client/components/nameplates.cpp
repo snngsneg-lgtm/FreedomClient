@@ -227,7 +227,7 @@ public:
 	CNamePlatePartDirection(CGameClient &This, Direction Dir) :
 		CNamePlatePartIcon(This)
 	{
-		m_Texture = g_pData->m_aImages[IMAGE_ARROW].m_Id;
+		m_Texture = This.ArrowTexture();
 		m_Direction = Dir;
 		switch(m_Direction)
 		{
@@ -251,6 +251,7 @@ public:
 			return;
 		}
 		m_ShiftOnInvis = true; // Only shift (horizontally) the other parts if directions as a whole is visible
+		m_Texture = This.ArrowTexture(); // Freedom: follows cl_asset_arrow
 		m_Size = vec2(Data.m_FontSizeDirection, Data.m_FontSizeDirection);
 		m_Padding.y = m_Size.y / 2.0f;
 		switch(m_Direction)

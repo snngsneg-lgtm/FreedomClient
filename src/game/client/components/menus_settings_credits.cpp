@@ -448,6 +448,37 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 	FastInputCard.y = LeftSectionStartY;
 	FastInputCard.h = std::max(MainView.y - LeftSectionStartY, LineSize);
 	s_LeftSectionCards.push_back(FastInputCard);
+
+	// a section of the left column: a title, its rows, a card behind it
+	const auto LeftSection = [&](const char *pTitle, auto &&Rows) {
+		MainView.HSplitTop(18.0f, nullptr, &MainView);
+		const float StartY = MainView.y;
+		MainView.HSplitTop(LineSize, &Label, &MainView);
+		Ui()->DoLabel(&Label, pTitle, 20.0f, TEXTALIGN_ML);
+		s_ScrollRegion.AddRect(Label);
+		Rows();
+		CUIRect Card = MainView;
+		Card.y = StartY;
+		Card.h = std::max(MainView.y - StartY, LineSize);
+		s_LeftSectionCards.push_back(Card);
+	};
+
+	// Hammer radius
+	LeftSection(FreedomText("Радиус хаммера", "Hammer Radius"), [&]() {
+		static CButtonContainer s_HammerRadiusColor;
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+		MainView.HSplitTop(LineSize, &Row, &MainView);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcHammerRadius, FreedomText("Показывать область удара", "Show hammer hit area"), &g_Config.m_FcHammerRadius, &Row, LineSize);
+		s_ScrollRegion.AddRect(Row);
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+		MainView.HSplitTop(25.0f, &Row, &MainView);
+		DoLine_ColorPicker(&s_HammerRadiusColor, 25.0f, 13.0f, 0.0f, &Row, FreedomText("Цвет", "Color"), &g_Config.m_FcHammerRadiusColor, ColorRGBA(1.0f, 0.35f, 0.25f, 1.0f), false, nullptr, true);
+		s_ScrollRegion.AddRect(Row);
+		MainView.HSplitTop(LineSize, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_FcHammerRadiusAlpha, &g_Config.m_FcHammerRadiusAlpha, &Row, FreedomText("Прозрачность", "Opacity"), 0, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
+		s_ScrollRegion.AddRect(Row);
+	});
+
 	s_ScrollRegion.End();
 
 	static CScrollRegion s_RightScrollRegion;
@@ -508,6 +539,7 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 	OptimizerCard.h = std::max(RightView.y - OptimizerStartY, LineSize);
 	s_RightSectionCards.push_back(OptimizerCard);
 
+#if !defined(CONF_PLATFORM_ANDROID)
 	RightView.HSplitTop(18.0f, nullptr, &RightView);
 	const float ProcessPriorityStartY = RightView.y;
 	RightView.HSplitTop(LineSize, &Label, &RightView);
@@ -526,6 +558,29 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 	ProcessPriorityCard.y = ProcessPriorityStartY;
 	ProcessPriorityCard.h = std::max(RightView.y - ProcessPriorityStartY, LineSize);
 	s_RightSectionCards.push_back(ProcessPriorityCard);
+#endif
+
+	// Tee hitbox (BestClient): a dot at the center of your tee
+	{
+		static CButtonContainer s_HitboxColor;
+		RightView.HSplitTop(18.0f, nullptr, &RightView);
+		const float HitboxStartY = RightView.y;
+		RightView.HSplitTop(LineSize, &Label, &RightView);
+		Ui()->DoLabel(&Label, FreedomText("Хитбокс тии", "Tee Hitbox"), 20.0f, TEXTALIGN_ML);
+		s_RightScrollRegion.AddRect(Label);
+		RightView.HSplitTop(MarginSmall, nullptr, &RightView);
+		RightView.HSplitTop(LineSize, &Row, &RightView);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcShowRealHitbox, FreedomText("Точка в центре хитбокса своего тии", "Dot at the center of your hitbox"), &g_Config.m_BcShowRealHitbox, &Row, LineSize);
+		s_RightScrollRegion.AddRect(Row);
+		RightView.HSplitTop(MarginSmall, nullptr, &RightView);
+		RightView.HSplitTop(25.0f, &Row, &RightView);
+		DoLine_ColorPicker(&s_HitboxColor, 25.0f, 13.0f, 0.0f, &Row, FreedomText("Цвет", "Color"), &g_Config.m_BcShowRealHitboxColor, ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f), false, nullptr, true);
+		s_RightScrollRegion.AddRect(Row);
+		CUIRect HitboxCard = RightView;
+		HitboxCard.y = HitboxStartY;
+		HitboxCard.h = std::max(RightView.y - HitboxStartY, LineSize);
+		s_RightSectionCards.push_back(HitboxCard);
+	}
 	s_RightScrollRegion.End();
 }
 
@@ -1100,21 +1155,6 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
 
-	// Hammer radius
-	{
-		const float StartY = Right.y;
-		static CButtonContainer s_HammerRadiusColor;
-		Right.HSplitTop(28.0f, &Label, &Right);
-		Ui()->DoLabel(&Label, FreedomText("Радиус хаммера", "Hammer Radius"), 20.0f, TEXTALIGN_ML);
-		Right.HSplitTop(24.0f, &Row, &Right);
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcHammerRadius, FreedomText("Показывать область удара", "Show hammer hit area"), &g_Config.m_FcHammerRadius, &Row, 24.0f);
-		Right.HSplitTop(25.0f, &Row, &Right);
-		DoLine_ColorPicker(&s_HammerRadiusColor, 25.0f, 13.0f, 0.0f, &Row, FreedomText("Цвет", "Color"), &g_Config.m_FcHammerRadiusColor, ColorRGBA(1.0f, 0.35f, 0.25f, 1.0f), false, nullptr, true);
-		Right.HSplitTop(24.0f, &Row, &Right);
-		Ui()->DoScrollbarOption(&g_Config.m_FcHammerRadiusAlpha, &g_Config.m_FcHammerRadiusAlpha, &Row, FreedomText("Прозрачность", "Opacity"), 0, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
-		EndFreedomSection(s_RightColumn, Right, StartY);
-	}
-
 	// Chat bubbles (BestClient): chat messages shown above the players
 	{
 		const float StartY = Right.y;
@@ -1223,22 +1263,56 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		{
 			Right.HSplitTop(4.0f, nullptr, &Right);
 			Right.HSplitTop(22.0f, &Row, &Right);
-			static CButtonContainer s_aFxTypeButtons[4];
-			const char *apTypes[4] = {FreedomText("Снег", "Snow"), FreedomText("Листья", "Leaves"), "Absolut", FreedomText("Всё", "All")};
-			const float TypeW = (Row.w - 3 * 4.0f) / 4.0f;
-			for(int i = 0; i < 4; ++i)
+			// shown in this order: snow, leaves, bottles, rain, all (fc_fx_type 0, 1, 2, 4, 3)
+			static CButtonContainer s_aFxTypeButtons[5];
+			static const int s_aTypeOrder[5] = {0, 1, 2, 4, 3};
+			const char *apTypes[5] = {FreedomText("Снег", "Snow"), FreedomText("Листья", "Leaves"), "Absolut", FreedomText("Всё", "All"), FreedomText("Дождь", "Rain")};
+			const float TypeW = (Row.w - 4 * 4.0f) / 5.0f;
+			for(int Button = 0; Button < 5; ++Button)
 			{
+				const int i = s_aTypeOrder[Button];
 				CUIRect TypeButton;
 				Row.VSplitLeft(TypeW, &TypeButton, &Row);
 				Row.VSplitLeft(4.0f, nullptr, &Row);
 				if(DoButton_Menu(&s_aFxTypeButtons[i], apTypes[i], g_Config.m_FcFxType == i, &TypeButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
 					g_Config.m_FcFxType = i;
 			}
+			// on whom it lands: everybody, the others but not you, nobody
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			Right.HSplitTop(LineSize, &Row, &Right);
+			{
+				CUIRect OnTeesLabel;
+				Row.VSplitLeft(Row.w * 0.4f, &OnTeesLabel, &Row);
+				Ui()->DoLabel(&OnTeesLabel, FreedomText("Падает на игроков", "Lands on players"), 13.0f, TEXTALIGN_ML);
+				static CButtonContainer s_aOnTeesButtons[3];
+				static const int s_aOnTeesOrder[3] = {1, 2, 0};
+				const char *apOnTees[3] = {FreedomText("Нет", "No"), FreedomText("На всех", "Everybody"), FreedomText("Кроме меня", "Not on me")};
+				const float OnTeesW = (Row.w - 2 * 4.0f) / 3.0f;
+				for(int Button = 0; Button < 3; ++Button)
+				{
+					const int i = s_aOnTeesOrder[Button];
+					CUIRect OnTeesButton;
+					Row.VSplitLeft(OnTeesW, &OnTeesButton, &Row);
+					Row.VSplitLeft(4.0f, nullptr, &Row);
+					if(DoButton_Menu(&s_aOnTeesButtons[i], apOnTees[i], g_Config.m_FcFxOnTees == i, &OnTeesButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+						g_Config.m_FcFxOnTees = i;
+				}
+			}
+			if(g_Config.m_FcFxType == 0 || g_Config.m_FcFxType == 3)
+			{
+				Right.HSplitTop(4.0f, nullptr, &Right);
+				Right.HSplitTop(LineSize, &Row, &Right);
+				DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcFxBetterSnow, FreedomText("Better snowflakes (мягкие светящиеся снежинки)", "Better snowflakes"), &g_Config.m_FcFxBetterSnow, &Row, LineSize);
+			}
 			Right.HSplitTop(4.0f, nullptr, &Right);
 			Right.HSplitTop(LineSize, &Row, &Right);
 			Ui()->DoScrollbarOption(&g_Config.m_FcFxAmount, &g_Config.m_FcFxAmount, &Row, FreedomText("Количество", "Amount"), 10, 300, &CUi::ms_LinearScrollbarScale, 0, "%");
 			Right.HSplitTop(LineSize, &Row, &Right);
-			Ui()->DoScrollbarOption(&g_Config.m_FcFxLieTime, &g_Config.m_FcFxLieTime, &Row, FreedomText("Лежат на блоках", "Lie on the blocks"), 1, 20, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
+			// rain does not lie anywhere: its speed instead
+			if(g_Config.m_FcFxType == 4)
+				Ui()->DoScrollbarOption(&g_Config.m_FcFxRainSpeed, &g_Config.m_FcFxRainSpeed, &Row, FreedomText("Скорость дождя", "Rain speed"), 25, 300, &CUi::ms_LinearScrollbarScale, 0, "%");
+			else
+				Ui()->DoScrollbarOption(&g_Config.m_FcFxLieTime, &g_Config.m_FcFxLieTime, &Row, FreedomText("Лежат на блоках", "Lie on the blocks"), 1, 20, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
 		}
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
@@ -1572,6 +1646,50 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 		}
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
+	// Rollback (BestClient): the game is recorded all the time, a key saves the last seconds as a demo (like Medal)
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Роллбек", "Rollback"), 20.0f, TEXTALIGN_ML);
+		Right.HSplitTop(LineSize, &Row, &Right);
+		{
+			// through the console: the recording starts (or stops) right away, not only on the next join
+			static CButtonContainer s_ReplaysCheckbox;
+			if(DoButton_CheckBox(&s_ReplaysCheckbox, FreedomText("Записывать последние секунды игры", "Keep recording the last seconds of the game"), g_Config.m_ClReplays, &Row))
+				Console()->ExecuteLine(g_Config.m_ClReplays ? "cl_replays 0" : "cl_replays 1", IConsole::CLIENT_ID_UNSPECIFIED);
+		}
+		if(g_Config.m_ClReplays)
+		{
+			// the length of a rollback, 10 s .. 5 min
+			if(g_Config.m_ClReplayLength < 10 || g_Config.m_ClReplayLength > 300)
+				g_Config.m_ClReplayLength = std::clamp(g_Config.m_ClReplayLength, 10, 300);
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_ClReplayLength, &g_Config.m_ClReplayLength, &Row, FreedomText("Сохранять последние", "Save the last"), 10, 300, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			static CButtonContainer s_RollbackReader, s_RollbackClear;
+			DoLine_KeyReader(Right, s_RollbackReader, s_RollbackClear, FreedomText("Клавиша сохранения", "Save key"), "fc_save_rollback");
+
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			Right.HSplitTop(22.0f, &Row, &Right);
+			CUIRect SaveButton, FolderButton;
+			Row.VSplitMid(&SaveButton, &FolderButton, 6.0f);
+			static CButtonContainer s_RollbackSave, s_RollbackFolder;
+			if(DoButton_Menu(&s_RollbackSave, FreedomText("Сохранить сейчас", "Save now"), 0, &SaveButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+				GameClient()->m_RollbackDemo.SaveRollback();
+			if(DoButton_Menu(&s_RollbackFolder, FreedomText("Открыть папку", "Open folder"), 0, &FolderButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+			{
+				Storage()->CreateFolder("demos", IStorage::TYPE_SAVE);
+				Storage()->CreateFolder("demos/replays", IStorage::TYPE_SAVE);
+				Storage()->CreateFolder(CRollbackDemo::FOLDER, IStorage::TYPE_SAVE);
+				char aPath[IO_MAX_PATH_LENGTH];
+				Storage()->GetCompletePath(IStorage::TYPE_SAVE, CRollbackDemo::FOLDER, aPath, sizeof(aPath));
+				Client()->ViewFile(aPath);
+			}
+			Right.HSplitTop(20.0f, &Label, &Right);
+			Ui()->DoLabel(&Label, FreedomText("Сохраняется демкой: смотреть в Демо", "Saved as a demo: watch it in Demos"), 11.0f, TEXTALIGN_ML);
+		}
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
 	// Spectator zoom: its own zoom while spectating, the game zoom comes back when you leave
 	{
 		const float StartY = Right.y;
@@ -1667,9 +1785,38 @@ void CMenus::RenderFreedomMusicPlayerSettings(CUIRect &View, float LineSize)
 	View.HSplitTop(LineSize, &Row, &View);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcMusicPlayer, FreedomText("Включить музыкальный плеер", "Enable music player"), &g_Config.m_BcMusicPlayer, &Row, LineSize);
 	View.HSplitTop(18.0f, &Row, &View);
+#if defined(CONF_PLATFORM_ANDROID)
+	Ui()->DoLabel(&Row, FreedomText("На телефоне показывает только плашку со временем", "On the phone it only shows a pill with the time"), 11.0f, TEXTALIGN_ML);
+#else
 	Ui()->DoLabel(&Row, FreedomText("Показывает трек, который играет в Windows (Spotify, браузер и т.д.)", "Shows the track playing in Windows (Spotify, browser, ...)"), 11.0f, TEXTALIGN_ML);
+#endif
 	if(!g_Config.m_BcMusicPlayer)
 		return;
+
+	// Freedom: idle pill (no track) - what time it shows
+	{
+		View.HSplitTop(5.0f, nullptr, &View);
+#if !defined(CONF_PLATFORM_ANDROID)
+		View.HSplitTop(LineSize, &Row, &View);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcMusicIdleSimple, FreedomText("Без трека — только плашка со временем", "No track: only a pill with the time"), &g_Config.m_FcMusicIdleSimple, &Row, LineSize);
+#endif
+		View.HSplitTop(LineSize, &Row, &View);
+		Row.VSplitLeft(110.0f, &Label, &Button);
+		Ui()->DoLabel(&Label, FreedomText("Время", "Time"), 14.0f, TEXTALIGN_ML);
+		static CButtonContainer s_aIdleTimeButtons[2];
+		const char *apIdleTime[] = {FreedomText("Часы", "Clock"), FreedomText("Таймер карты", "Map timer")};
+		for(int i = 0; i < 2; i++)
+		{
+			CUIRect Btn;
+			Button.VSplitLeft(Button.w / (2 - i), &Btn, &Button);
+			if(DoButton_Menu(&s_aIdleTimeButtons[i], apIdleTime[i], g_Config.m_FcMusicIdleTime == i, &Btn, BUTTONFLAG_LEFT, nullptr, i == 0 ? IGraphics::CORNER_L : IGraphics::CORNER_R))
+				g_Config.m_FcMusicIdleTime = i;
+		}
+	}
+#if defined(CONF_PLATFORM_ANDROID)
+	// no media session on Android: visualizer, colors and lyrics have nothing to show
+	return;
+#endif
 
 	static CUi::SDropDownState s_VisualizerModeState, s_ColorModeState;
 	static CScrollRegion s_VisualizerModeScrollRegion, s_ColorModeScrollRegion;

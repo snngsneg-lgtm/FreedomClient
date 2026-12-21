@@ -733,7 +733,8 @@ void CRenderLayerTile::Render(const CRenderLayerParams &Params)
 	UseTexture(GetTexture());
 	ColorRGBA Color = GetRenderColor(Params);
 	const bool Buffered = Graphics()->IsTileBufferingEnabled() && Params.m_TileAndQuadBuffering;
-	const bool DynamicRounded = m_pEntityRegions && m_RoundingPercent > 0 && (!Buffered || m_RoundingSteps > BufferedRoundingSteps);
+	// Freedom: with byte texture coordinates the rounded shapes are never in the tile buffer (see UploadTileData)
+	const bool DynamicRounded = m_pEntityRegions && m_RoundingPercent > 0 && (!Buffered || m_RoundingSteps > BufferedRoundingSteps || Graphics()->TileTexCoordsAsBytes());
 	if(Buffered && !DynamicRounded)
 	{
 		RenderTileLayerWithTileBuffer(Color, Params);
@@ -882,7 +883,10 @@ void CRenderLayerTile::UploadTileData(std::optional<CTileLayerVisuals> &VisualsO
 			int TilesHandledCount = vTmpTiles.size();
 			Visuals.m_vTilesOfLayer[y * m_pLayerTilemap->m_Width + x].SetIndexBufferByteOffset((offset_ptr32)(TilesHandledCount));
 
-			const auto *pShape = CurOverlay == 0 ? RoundedShape(x, y, Index) : nullptr;
+			// Freedom: with DDNet's tile shaders the texture coordinates are bytes (corner, corner, index,
+			// rotation): the rounded shapes (coordinates between the corners) do not fit, RenderRoundedTiles
+			// draws them instead
+			const auto *pShape = CurOverlay == 0 && !Graphics()->TileTexCoordsAsBytes() ? RoundedShape(x, y, Index) : nullptr;
 			if(pShape)
 			{
 				const bool ThroughArtwork = m_RoundingLayer == 1 && CEntityRegions::IsThrough(Index);
@@ -1068,7 +1072,10 @@ void CRenderLayerTile::UploadTileData(std::optional<CTileLayerVisuals> &VisualsO
 	Visuals.m_BufferContainerIndex = -1;
 
 	// upload data to gpu
-	size_t UploadDataSize = vTmpTileTexCoords.size() * sizeof(CGraphicTileTextureCoords) + vTmpTiles.size() * sizeof(CGraphicTile);
+	// 4 vertices per tile: the position, and with a texture its coordinates as bytes or floats (see below)
+	const bool TexBytes = Graphics()->TileTexCoordsAsBytes();
+	const size_t TexSize = TexBytes ? 4 * sizeof(uint8_t) : sizeof(vec4);
+	size_t UploadDataSize = DoTextureCoords ? vTmpTiles.size() * 4 * (sizeof(vec2) + TexSize) : vTmpTiles.size() * sizeof(CGraphicTile);
 	if(UploadDataSize == 0)
 	{
 		return;
@@ -1076,16 +1083,39 @@ void CRenderLayerTile::UploadTileData(std::optional<CTileLayerVisuals> &VisualsO
 
 	void *pUploadData = malloc(UploadDataSize);
 
-	if(DoTextureCoords)
+	if(DoTextureCoords && !TexBytes)
 	{
-		class CVertex
+		// the shaders of Freedom Client 2.02 and older: 4 floats
+		class CVertexFloat
 		{
 		public:
 			vec2 m_Pos;
 			vec4 m_Tex;
 		};
+		static_assert(sizeof(CVertexFloat) == sizeof(vec2) + sizeof(vec4)); // no padding
+		CVertexFloat *pDst = static_cast<CVertexFloat *>(pUploadData);
+		for(size_t TileIndex = 0; TileIndex < vTmpTiles.size(); ++TileIndex)
+		{
+			const auto &GraphicTile = vTmpTiles[TileIndex];
+			const auto &GraphicCoords = vTmpTileTexCoords[TileIndex];
+			*pDst++ = {GraphicTile.m_TopLeft, GraphicCoords.m_TexCoordTopLeft};
+			*pDst++ = {GraphicTile.m_TopRight, GraphicCoords.m_TexCoordTopRight};
+			*pDst++ = {GraphicTile.m_BottomRight, GraphicCoords.m_TexCoordBottomRight};
+			*pDst++ = {GraphicTile.m_BottomLeft, GraphicCoords.m_TexCoordBottomLeft};
+		}
+	}
+	else if(DoTextureCoords)
+	{
+		// Freedom: the same vertex as DDNet (position + 4 bytes), so the client also works with the
+		// shaders of a normal DDNet (a Steam folder the client was copied into)
+		class CVertex
+		{
+		public:
+			vec2 m_Pos;
+			uint8_t m_aTex[4];
+		};
 
-		static_assert(sizeof(CVertex) == sizeof(vec2) + sizeof(vec4)); // no padding
+		static_assert(sizeof(CVertex) == sizeof(vec2) + 4 * sizeof(uint8_t)); // no padding
 
 		CVertex *pDst = static_cast<CVertex *>(pUploadData);
 		dbg_assert(UploadDataSize == vTmpTiles.size() * sizeof(*pDst) * 4, "invalid upload size");
@@ -1095,10 +1125,18 @@ void CRenderLayerTile::UploadTileData(std::optional<CTileLayerVisuals> &VisualsO
 			const auto &GraphicTile = vTmpTiles[TileIndex];
 			const auto &GraphicCoords = vTmpTileTexCoords[TileIndex];
 
-			*pDst++ = {GraphicTile.m_TopLeft, GraphicCoords.m_TexCoordTopLeft};
-			*pDst++ = {GraphicTile.m_TopRight, GraphicCoords.m_TexCoordTopRight};
-			*pDst++ = {GraphicTile.m_BottomRight, GraphicCoords.m_TexCoordBottomRight};
-			*pDst++ = {GraphicTile.m_BottomLeft, GraphicCoords.m_TexCoordBottomLeft};
+			const auto Bytes = [](const vec4 &Tex) {
+				const auto Byte = [](float Value) { return (uint8_t)std::clamp((int)std::round(Value), 0, 255); };
+				return std::array<uint8_t, 4>{Byte(Tex.x), Byte(Tex.y), Byte(Tex.z), Byte(Tex.w)};
+			};
+			for(const auto &[Pos, Tex] : {std::pair{GraphicTile.m_TopLeft, GraphicCoords.m_TexCoordTopLeft}, std::pair{GraphicTile.m_TopRight, GraphicCoords.m_TexCoordTopRight},
+				    std::pair{GraphicTile.m_BottomRight, GraphicCoords.m_TexCoordBottomRight}, std::pair{GraphicTile.m_BottomLeft, GraphicCoords.m_TexCoordBottomLeft}})
+			{
+				const std::array<uint8_t, 4> aTex = Bytes(Tex);
+				pDst->m_Pos = Pos;
+				mem_copy(pDst->m_aTex, aTex.data(), sizeof(pDst->m_aTex));
+				++pDst;
+			}
 		}
 	}
 	else
@@ -1113,7 +1151,7 @@ void CRenderLayerTile::UploadTileData(std::optional<CTileLayerVisuals> &VisualsO
 
 	// then create the buffer container
 	SBufferContainerInfo ContainerInfo;
-	ContainerInfo.m_Stride = (DoTextureCoords ? (sizeof(vec2) + sizeof(vec4)) : 0);
+	ContainerInfo.m_Stride = (DoTextureCoords ? (sizeof(vec2) + TexSize) : 0);
 	ContainerInfo.m_VertBufferBindingIndex = BufferObjectIndex;
 	ContainerInfo.m_vAttributes.emplace_back();
 	SBufferContainerInfo::SAttribute *pAttr = &ContainerInfo.m_vAttributes.back();
@@ -1127,10 +1165,10 @@ void CRenderLayerTile::UploadTileData(std::optional<CTileLayerVisuals> &VisualsO
 		ContainerInfo.m_vAttributes.emplace_back();
 		pAttr = &ContainerInfo.m_vAttributes.back();
 		pAttr->m_DataTypeCount = 4;
-		pAttr->m_Type = GRAPHICS_TYPE_FLOAT;
+		pAttr->m_Type = TexBytes ? GRAPHICS_TYPE_UNSIGNED_BYTE : GRAPHICS_TYPE_FLOAT;
 		pAttr->m_Normalized = false;
 		pAttr->m_pOffset = (void *)(sizeof(vec2));
-		pAttr->m_FuncType = 0;
+		pAttr->m_FuncType = TexBytes ? 1 : 0; // bytes are integers, like DDNet
 	}
 
 	Visuals.m_BufferContainerIndex = Graphics()->CreateBufferContainer(&ContainerInfo);

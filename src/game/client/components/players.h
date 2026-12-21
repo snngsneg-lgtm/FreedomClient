@@ -41,7 +41,7 @@ class CPlayers : public CComponent
 	int m_WeaponEmoteQuadContainerIndex;
 	// Freedom: drawing a weapon (fc_weapon_draw_anim): the weapon each player held and when it changed
 	int m_aDrawWeapon[MAX_CLIENTS];
-	float m_aDrawWeaponTime[MAX_CLIENTS];
+	int64_t m_aDrawWeaponTime[MAX_CLIENTS]; // time_get() of the last weapon change, 0: none to animate
 	int m_aWeaponSpriteMuzzleQuadContainerIndex[NUM_WEAPONS];
 
 	void CreateNinjaTeeRenderInfo();
