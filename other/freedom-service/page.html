@@ -8,145 +8,213 @@
 <meta name="api" content="https://freedom-client.snngsneg.workers.dev">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%23e8e8e6%22/%3E%3C/svg%3E">
 <meta name="description" content="FreedomClient: бесплатный DDNet-клиент. Функции, лидерборд, титулы, аккаунты.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root {
-	--bg: #111214; --panel: #17181b; --line: #25262a; --line2: #34363b; --text: #e8e8e6; --muted: #8b8e94; --dim: #5d6067;
+	--bg: #0b0b0c; --surface: #111113; --surface2: #161618; --line: #1d1e21; --line2: #2b2c31; --text: #eeeeec; --muted: #8b8d93; --dim: #5a5c62;
 	--t0: #bfbfbf; --t1: #b3f2b3; --t2: #66e673; --t3: #66bfff; --t4: #bf80ff; --t5: #ffa633; --t6: #ff4040;
+	--sans: 'Onest', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+	--mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+	--pad: clamp(20px, 4vw, 56px);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden; }
-html { scroll-behavior: smooth; }
-body { font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
-a { color: var(--text); text-decoration: none; border-bottom: 1px solid #44464c; }
-a:hover { border-color: var(--text); }
-.wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
-header { position: sticky; top: 0; z-index: 10; background: rgba(17, 18, 20, .86); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-header .wrap { display: flex; align-items: center; justify-content: space-between; height: 58px; gap: 16px; }
-.brand { font-weight: 700; letter-spacing: .2px; border: 0; font-size: 17px; }
-nav { display: flex; gap: 22px; font-size: 14px; }
-nav a { border: 0; color: var(--muted); transition: color .15s; }
-nav a:hover, nav a.on { color: var(--text); }
-main { padding: 44px 0 90px; min-height: 70vh; }
-h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.3px; }
-h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.6px; color: var(--muted); font-weight: 600; margin: 0 0 18px; }
-h3 { font-size: 28px; letter-spacing: -.4px; margin: 0 0 10px; line-height: 1.2; }
-section { padding-top: 96px; }
-p { margin: 0 0 12px; }
+body { font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+::selection { background: var(--text); color: var(--bg); }
+a { color: var(--text); text-decoration: none; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 var(--pad); }
+.k { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.k i { font-style: normal; color: var(--dim); margin-right: 10px; }
 .muted { color: var(--muted); }
-.small { font-size: 13px; }
-.lead { font-size: 17px; color: var(--muted); max-width: 560px; }
-.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.btn { display: inline-block; padding: 9px 18px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; transition: border-color .15s, background .15s, transform .15s; }
-.btn:hover { border-color: var(--line2); }
-.btn:active { transform: translateY(1px); }
-.btn.main { background: var(--text); color: #111; border-color: var(--text); font-weight: 600; }
+.small { font-size: 14px; }
+.mono { font-family: var(--mono); }
+p { margin: 0 0 14px; }
+.ul { border-bottom: 1px solid var(--line2); transition: border-color .2s; }
+.ul:hover { border-color: var(--text); }
+
+/* header */
+header { position: sticky; top: 0; z-index: 20; background: rgba(11, 11, 12, .82); backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); border-bottom: 1px solid var(--line); }
+header .wrap { display: flex; align-items: center; justify-content: space-between; height: 72px; gap: 24px; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 18px; letter-spacing: -.02em; }
+.brand-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 4px var(--bg), 0 0 0 5px var(--line2); }
+nav { display: flex; align-items: center; gap: 6px; font-size: 15px; }
+nav a { position: relative; padding: 8px 14px; color: var(--muted); border-radius: 999px; transition: color .2s, background .2s; }
+nav a:hover { color: var(--text); }
+nav a.on { color: var(--text); background: var(--surface2); }
+nav a.acc { margin-left: 10px; border: 1px solid var(--line2); color: var(--text); }
+nav a.acc:hover { border-color: var(--muted); }
+
+main { min-height: 72vh; }
+#app { transition: opacity .2s, transform .2s; }
+#app.out { opacity: 0; transform: translateY(6px); }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--text); font: 500 15px var(--sans); cursor: pointer; transition: border-color .2s, background .2s, color .2s, transform .2s; }
+.btn:hover { border-color: var(--muted); }
+.btn:active { transform: scale(.98); }
+.btn.main { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
 .btn.main:hover { background: #fff; }
-.btn:disabled { opacity: .5; cursor: default; }
+.btn .arr { transition: transform .25s; }
+.btn:hover .arr { transform: translateX(3px); }
+.btn:disabled { opacity: .45; cursor: default; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+
+/* page heads */
+.ph { padding: clamp(56px, 9vw, 120px) 0 clamp(36px, 5vw, 64px); border-bottom: 1px solid var(--line); }
+.ph h1 { font-size: clamp(48px, 8vw, 120px); line-height: .9; letter-spacing: -.05em; font-weight: 700; margin: 22px 0 0; }
+.ph .lead { margin-top: 26px; }
+.lead { font-size: clamp(17px, 1.5vw, 20px); line-height: 1.55; color: var(--muted); max-width: 640px; margin: 0; }
+section { padding: clamp(64px, 9vw, 128px) 0; border-bottom: 1px solid var(--line); }
+.sh { display: grid; grid-template-columns: 1fr 2fr; gap: 32px; margin-bottom: clamp(32px, 5vw, 56px); align-items: end; }
+.sh h2 { font-size: clamp(32px, 4.2vw, 60px); line-height: 1; letter-spacing: -.04em; font-weight: 650; margin: 18px 0 0; }
+.sh .lead { justify-self: end; }
 
 /* hero */
-.hero { position: relative; padding-top: 26px; min-height: 640px; }
+.hero { position: relative; padding-top: clamp(48px, 8vw, 110px); min-height: min(88vh, 900px); display: flex; flex-direction: column; }
 .hero > :not(canvas) { position: relative; z-index: 1; }
-.hero canvas { position: absolute; left: 50%; transform: translateX(-50%); top: -44px; height: calc(100% + 44px); display: block; pointer-events: none; }
-.hero h1 { font-size: clamp(44px, 9vw, 92px); letter-spacing: -2.5px; line-height: .95; margin: 0 0 22px; font-weight: 800; }
-.hero .lead { margin-bottom: 28px; }
-.facts { display: flex; gap: 40px; margin-top: 18px; color: var(--muted); font-size: 14px; }
-.facts b { color: var(--text); font-size: 26px; display: block; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
+.hero h1 { font-size: clamp(64px, 14.5vw, 228px); line-height: .82; letter-spacing: -.065em; font-weight: 750; margin: 26px 0 0; }
+.hero h1 span { display: block; }
+.hero h1 span + span { color: var(--dim); }
+.hero-bottom { display: grid; grid-template-columns: 1.2fr 1fr; gap: 40px; margin-top: clamp(32px, 4vw, 56px); align-items: start; }
+.hero canvas { position: absolute; left: 50%; transform: translateX(-50%); bottom: 0; height: 300px; display: block; pointer-events: none; z-index: 0; }
+.hero-space { flex: 1; min-height: 340px; }
+.facts { display: flex; gap: clamp(28px, 4vw, 56px); }
+.facts div { font-size: 13px; color: var(--muted); }
+.facts b { display: block; font: 500 clamp(28px, 3vw, 40px)/1.1 var(--mono); color: var(--text); letter-spacing: -.04em; margin-bottom: 6px; }
 
-/* features */
-.feat-big { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-top: 28px; }
-.card { border: 1px solid var(--line); border-radius: 10px; padding: 22px 22px 20px; background: var(--panel); transition: border-color .2s; }
-.card:hover { border-color: var(--line2); }
-.card b { display: block; font-size: 16px; margin-bottom: 6px; }
-.card p { color: var(--muted); margin: 0; font-size: 14px; }
-.card .tag { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--dim); margin-bottom: 14px; display: block; }
-.feat-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 44px; }
-.feat-cols h4 { margin: 0 0 12px; font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 1.2px; }
-.feat-cols ul { list-style: none; margin: 0; padding: 0; }
-.feat-cols li { padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
-.feat-cols li span { display: block; color: var(--muted); font-size: 13px; }
+/* grids of cells with hairlines */
+.cells { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; padding: 1px; }
+.cells > * { outline: 1px solid var(--line); }
+.cell { background: var(--bg); padding: clamp(24px, 2.6vw, 36px); min-height: 220px; display: flex; flex-direction: column; transition: background .25s; }
+.cell:hover { background: var(--surface); }
+.cell .k { display: flex; justify-content: space-between; }
+.cell b { display: block; font-size: clamp(20px, 1.8vw, 24px); letter-spacing: -.02em; font-weight: 600; margin: auto 0 10px; padding-top: 40px; line-height: 1.2; }
+.cell p { color: var(--muted); margin: 0; font-size: 15px; }
+.cell.hide { display: none; }
+.cells.big .cell { min-height: 300px; }
+.cells.big .cell b { font-size: clamp(24px, 2.4vw, 34px); }
 
-/* tables */
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-th { color: var(--muted); font-weight: 500; font-size: 13px; }
-td.n, th.n { text-align: right; }
-td.rank { color: var(--muted); width: 44px; }
-td.nick a { border: 0; }
-td.nick a:hover { text-decoration: underline; }
-tbody tr { transition: background .15s; }
-tbody tr:hover td { background: #15161a; }
-tr.me td { background: #1b1c20; }
+/* tabs */
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tabs a { padding: 8px 16px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 14px; transition: all .2s; }
+.tabs a:hover { color: var(--text); border-color: var(--line2); }
+.tabs a.on { background: var(--text); border-color: var(--text); color: var(--bg); }
+.bar { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; padding: 28px 0; }
+
+/* table */
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0 14px; height: 64px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { height: 44px; font: 500 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+td { font-size: 16px; }
+td.n, th.n { text-align: right; font-family: var(--mono); font-size: 15px; }
+th.n { font-size: 12px; }
+td.rank { font: 500 14px var(--mono); color: var(--dim); width: 64px; }
+td.nick a { font-weight: 600; font-size: 17px; transition: opacity .2s; }
+tbody tr { transition: background .2s; }
+tbody tr:hover td { background: var(--surface); }
+tr.top td.rank { color: var(--text); }
+tr.me td { background: var(--surface2); }
 .title { font-weight: 600; }
 .t0 { color: var(--t0); } .t1 { color: var(--t1); } .t2 { color: var(--t2); } .t3 { color: var(--t3); } .t4 { color: var(--t4); } .t5 { color: var(--t5); } .t6 { color: var(--t6); }
-.tabs { display: flex; gap: 4px; margin-bottom: 14px; }
-.tabs a { border: 1px solid transparent; padding: 4px 12px; border-radius: 6px; color: var(--muted); font-size: 14px; }
-.tabs a.on { border-color: var(--line); color: var(--text); background: var(--panel); }
 .scroll { overflow-x: auto; }
-.ladder { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 24px; }
-.ladder div { border-top: 2px solid currentColor; padding-top: 10px; font-size: 14px; }
-.ladder div span { display: block; color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 2px; font-variant-numeric: tabular-nums; }
-.cta { margin-top: 96px; border: 1px solid var(--line); border-radius: 12px; padding: 34px 32px; display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
-.cta h3 { margin: 0 0 4px; font-size: 22px; }
+.empty { padding: 64px 0; color: var(--muted); }
+.pager { display: flex; justify-content: space-between; align-items: center; padding: 24px 0; }
+.more { display: flex; justify-content: flex-end; padding-top: 28px; }
 
-/* forms */
-.form { max-width: 360px; }
-label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 5px; }
-input { width: 100%; padding: 9px 11px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; transition: border-color .15s; }
-input:focus { outline: none; border-color: #55585f; }
-.form .btn { margin-top: 18px; }
-.hint { font-size: 12px; color: var(--muted); margin-top: 5px; }
-.msg { margin-top: 14px; font-size: 14px; }
+/* titles */
+.ladder { border-top: 1px solid var(--line); }
+.lad { display: grid; grid-template-columns: 64px 120px 1fr 160px; gap: 24px; align-items: center; border-bottom: 1px solid var(--line); padding: 18px 0; transition: background .25s; }
+.lad:hover { background: var(--surface); }
+.lad .num { font: 500 13px var(--mono); color: var(--dim); padding-left: 4px; }
+.lad canvas { width: 120px; height: 96px; display: block; }
+.lad .name { font-size: clamp(30px, 4.4vw, 64px); font-weight: 650; letter-spacing: -.04em; line-height: 1; }
+.lad .pts { font: 500 15px var(--mono); color: var(--muted); text-align: right; padding-right: 4px; }
+.formula { margin-top: clamp(40px, 5vw, 64px); display: grid; grid-template-columns: 1fr 2fr; gap: 32px; }
+.formula .eq { font: 500 clamp(18px, 2vw, 26px)/1.5 var(--mono); letter-spacing: -.02em; }
+.formula .eq span { color: var(--dim); }
+
+/* profile, account */
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 40px; }
+.stats div { background: var(--bg); padding: 24px 24px 22px; }
+.stats b { display: block; font: 500 clamp(28px, 3vw, 44px)/1.1 var(--mono); letter-spacing: -.04em; margin-bottom: 8px; }
+.stats span { color: var(--muted); font-size: 14px; }
+.sub { padding: 48px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr 2fr; gap: 32px; }
+.sub:last-child { border-bottom: 0; }
+.formwrap { padding: clamp(48px, 8vw, 110px) 0; display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+.formwrap h1 { font-size: clamp(44px, 6vw, 84px); letter-spacing: -.05em; line-height: .95; margin: 22px 0 18px; font-weight: 700; }
+.form { max-width: 420px; width: 100%; }
+label { display: block; font: 500 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 22px 0 8px; }
+input { width: 100%; height: 52px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--line2); background: var(--surface); color: var(--text); font: 16px var(--sans); transition: border-color .2s, background .2s; }
+input:focus { outline: none; border-color: var(--muted); background: var(--surface2); }
+.form .btn { margin-top: 26px; }
+.hint { font-size: 13px; color: var(--dim); margin-top: 8px; }
+.msg { margin-top: 16px; font-size: 15px; min-height: 1px; }
 .msg.err { color: #ff8a80; }
 .msg.ok { color: #9be39f; }
-.box { border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; background: var(--panel); margin: 14px 0; }
-.key { font-family: ui-monospace, Consolas, monospace; font-size: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; word-break: break-all; }
-code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
-.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-top: 22px; }
-.stats div { background: var(--panel); padding: 14px 16px; }
-.stats b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-.stats span { color: var(--muted); font-size: 13px; }
-.pager { display: flex; justify-content: space-between; margin-top: 16px; }
-.sub h2 { margin-top: 48px; }
-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-footer .wrap { padding: 22px 24px; display: flex; gap: 20px; flex-wrap: wrap; }
-footer a { color: var(--muted); border: 0; }
-footer a:hover { color: var(--text); }
+.box { border: 1px solid var(--line2); border-radius: 16px; padding: 24px; background: var(--surface); margin: 20px 0; }
+.key { font: 15px var(--mono); background: var(--bg); border: 1px solid var(--line2); border-radius: 10px; padding: 12px 14px; word-break: break-all; }
+code { font: 13px var(--mono); background: var(--surface2); border: 1px solid var(--line2); border-radius: 6px; padding: 2px 6px; }
+.simple { padding: clamp(56px, 9vw, 120px) 0; max-width: 720px; }
+.simple h1 { font-size: clamp(40px, 6vw, 80px); letter-spacing: -.05em; line-height: .95; margin: 0 0 24px; font-weight: 700; }
 
-/* page change and reveals (motion blur comes from the svg filters in fx()) */
-#app { transition: opacity .18s; }
-#app.out { opacity: 0; }
+/* call to action */
+.cta { padding: clamp(72px, 10vw, 140px) 0; display: grid; grid-template-columns: 2fr 1fr; gap: 32px; align-items: end; }
+.cta h2 { font-size: clamp(40px, 6vw, 96px); line-height: .92; letter-spacing: -.05em; font-weight: 700; margin: 0; }
+.cta .row { justify-content: flex-end; }
+
+footer { border-top: 1px solid var(--line); }
+footer .wrap { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 32px; padding-top: 48px; padding-bottom: 48px; font-size: 15px; }
+footer .k { margin-bottom: 16px; display: block; }
+footer a { display: block; color: var(--muted); padding: 3px 0; transition: color .2s; }
+footer a:hover { color: var(--text); }
+footer .big { font-size: 22px; font-weight: 650; letter-spacing: -.02em; margin-bottom: 8px; }
+
 .js .rv { opacity: 0; }
-@media (max-width: 760px) {
-	nav { gap: 14px; font-size: 13px; }
-	nav a[data-nav="titles"] { display: none; }
-	.brand { font-size: 15px; }
-	.feat-big { grid-template-columns: 1fr; }
-	.feat-cols { grid-template-columns: 1fr; gap: 24px; }
-	.ladder { grid-template-columns: repeat(4, 1fr); row-gap: 16px; }
+@media (max-width: 900px) {
+	.cells { grid-template-columns: repeat(2, 1fr); }
+	.sh, .formula, .sub, .formwrap, .hero-bottom, .cta { grid-template-columns: 1fr; }
+	.sh .lead { justify-self: start; }
+	.cta .row { justify-content: flex-start; }
 	.stats { grid-template-columns: repeat(2, 1fr); }
-	.hide-s { display: none; }
-	.hero { min-height: 700px; }
+	.lad { grid-template-columns: 40px 84px 1fr auto; gap: 14px; }
+	.lad canvas { width: 84px; height: 68px; }
+	footer .wrap { grid-template-columns: 1fr 1fr; }
+	footer .wrap > :first-child { grid-column: 1 / -1; }
 }
-@media (prefers-reduced-motion: reduce) { .js .rv { opacity: 1; } html { scroll-behavior: auto; } }
+@media (max-width: 640px) {
+	header .wrap { height: auto; flex-wrap: wrap; padding-top: 14px; padding-bottom: 10px; gap: 10px; }
+	nav { width: 100%; overflow-x: auto; scrollbar-width: none; margin: 0 -10px; }
+	nav a { padding: 7px 10px; white-space: nowrap; font-size: 14px; }
+	nav a.acc { margin-left: auto; }
+	.cells { grid-template-columns: 1fr; }
+	.cell { min-height: 170px; }
+	.hide-s { display: none; }
+	.hero canvas { height: 220px; }
+	.hero-space { min-height: 300px; }
+	td, th { padding: 0 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .js .rv { opacity: 1; } #app { transition: none; } }
 </style>
 </head>
 <body>
 <script>document.documentElement.classList.add('js');</script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="fx-defs"></defs></svg>
 <header><div class="wrap">
-	<a class="brand" href="#/">FreedomClient</a>
+	<a class="brand" href="#/"><span class="brand-dot"></span>FreedomClient</a>
 	<nav>
 		<a href="#/features" data-nav="features">Функции</a>
 		<a href="#/top" data-nav="top">Лидерборд</a>
 		<a href="#/titles" data-nav="titles">Титулы</a>
-		<a href="#/login" id="nav-account" data-nav="account">Войти</a>
+		<a href="#/login" id="nav-account" class="acc" data-nav="account">Войти</a>
 	</nav>
 </div></header>
 <main><div class="wrap" id="app"></div></main>
 <footer><div class="wrap">
-	<span>FreedomClient · DDNet-клиент</span>
-	<a href="https://github.com/snngsneg-lgtm/FreedomClient">GitHub</a>
-	<a href="https://discord.gg/hFHsTse2SC">Discord</a>
+	<div><div class="big">FreedomClient</div><p class="muted" style="max-width:360px">Бесплатный DDNet-клиент с открытым кодом. Разрешён на всех серверах DDNet.</p></div>
+	<div><span class="k">Сайт</span><a href="#/features">Функции</a><a href="#/top">Лидерборд</a><a href="#/titles">Титулы</a><a href="#/register">Аккаунт</a></div>
+	<div><span class="k">Ссылки</span><a href="https://github.com/snngsneg-lgtm/FreedomClient/releases/latest">Скачать</a><a href="https://discord.gg/hFHsTse2SC">Discord</a><a href="https://github.com/snngsneg-lgtm/FreedomClient">GitHub</a></div>
 </div></footer>
 
 <script>
@@ -175,38 +243,38 @@ const ERRORS = {
 	signed_out: 'Нужно войти.',
 };
 
-const FEATURES_BIG = [
-	['Статистика забега', 'Сейвы, аледы и падения каждого в команде прямо во время забега. Панель двигается в HUD-редакторе, все забеги остаются в истории с поиском.', 'Инструменты'],
-	['Титулы', 'От Нуба до Хакера. Клиент сам считает твои сейвы, аледы и забеги, а титул видят над ником все игроки FreedomClient.', 'Визуал'],
-	['Редактор глаз', 'Нарисуй свои глаза для каждой эмоции, сохрани как пресет и поделись кодом из 8 символов.', 'Визуал'],
-	['Fast Input', 'Ввод на выбранное число тиков вперёд, сглаживание и компенсация задержки. Можно применять и к другим игрокам.', 'Геймплей'],
-];
-const FEATURES = {
-	'Геймплей': [
-		['Отдельный оффсет хука', 'и прицел между тиками'],
-		['Удержание kill', 'держи бинд, чтобы сделать /kill'],
-		['Автолок команды', 'после входа, на старте и перед ресетом'],
-		['Gores-режим', 'держит пушку, пока бьёт молот'],
-		['Предсказание финиша', 'оставшееся время и процент пути'],
-		['Свой вид в спеке', 'окно с твоим тии в углу экрана'],
-	],
-	'Визуал': [
-		['Падающий снег, листья, бутылки', 'ложатся на блоки и на головы'],
-		['Анимация оружия', 'при смене: длительность, угол, размер'],
-		['Невидимый хук', 'свой хук не рисуется, чужие видны'],
-		['Анти-игнор', 'красный «!» над тобой, когда тебя упомянули'],
-		['Миникарта', 'игроки, фризы, сейвы и вся карта'],
-		['Пузыри чата и след курсора', 'свои цвета, анимации и картинки'],
-	],
-	'Инструменты': [
-		['HUD-редактор', 'двигай и меняй размер частей HUD'],
-		['Оптимизатор', 'больше FPS и приоритет процесса'],
-		['Музыкальный плеер', 'трек из Windows и громкость по приложениям'],
-		['Превью карт в голосовании', 'видно карту до того, как голосовать'],
-		['Twitch-чат в игре', 'и обновление в один клик'],
-		['Свои настройки', 'отдельный файл, не мешает другим клиентам'],
-	],
-};
+const VERSION = '2.02';
+// [category, name, text]; big ones are shown on the home page
+const FEATURES = [
+	['Инструменты', 'Статистика забега', 'Сейвы, аледы и падения каждого в команде прямо во время забега. Панель двигается в HUD-редакторе.', 1],
+	['Визуал', 'Титулы', 'От Нуба до Хакера. Клиент сам считает твои сейвы, аледы и забеги, а титул видят над ником все игроки FreedomClient.', 1],
+	['Визуал', 'Редактор глаз', 'Нарисуй свои глаза для каждой эмоции, сохрани как пресет и поделись кодом из 8 символов.', 1],
+	['Геймплей', 'Fast Input', 'Ввод на выбранное число тиков вперёд, сглаживание и компенсация задержки. Можно применять и к другим игрокам.'],
+	['Инструменты', 'История забегов', 'Каждый забег с картой, временем и статистикой. Поиск, удаление и очистка.'],
+	['Геймплей', 'Отдельный оффсет хука', 'Свой оффсет для хука и прицел между тиками.'],
+	['Геймплей', 'Удержание kill', 'Держи бинд, чтобы сделать /kill. Работает с любой клавишей, назначенной на kill.'],
+	['Геймплей', 'Автолок команды', 'Закрывает команду после входа, на старте забега и перед ресетом.'],
+	['Геймплей', 'Gores-режим', 'Держит пушку, пока по нажатию бьёт молот.'],
+	['Геймплей', 'Предсказание финиша', 'Сколько осталось, когда будет финиш и сколько процентов пути пройдено.'],
+	['Геймплей', 'Свой вид в спеке', 'Окно в углу с твоим тии и всем, что вокруг, пока ты в спеке.'],
+	['Визуал', 'Падающий снег, листья, бутылки', 'Ложатся на блоки и на головы игроков, потом тают.'],
+	['Визуал', 'Анимация оружия', 'Оружие появляется при смене: длительность, угол и размер настраиваются.'],
+	['Визуал', 'Невидимый хук', 'Твой хук не рисуется, хуки других игроков видны.'],
+	['Визуал', 'Анти-игнор', 'Красный «!» над тобой на пару секунд, когда тебя упомянули в чате.'],
+	['Визуал', 'Миникарта', 'Игроки, замороженные тиммейты, сейвы, фризы и вся карта целиком.'],
+	['Визуал', 'Пузыри чата', 'Сообщения над игроками, со своими цветами и анимациями.'],
+	['Визуал', 'След курсора', 'С твоими картинками.'],
+	['Визуал', 'Скругление тайлов', 'Для фриза и телепортов.'],
+	['Визуал', 'Радиус молота', 'Показывает, куда достаёт удар.'],
+	['Визуал', 'Клавиатура и мышь на экране', 'Полная, минимальная, микро или только A/D.'],
+	['Инструменты', 'HUD-редактор', 'Двигай и меняй размер частей HUD.'],
+	['Инструменты', 'Оптимизатор', 'Отключает частицы и лишние слои ради FPS, ставит приоритет процесса.'],
+	['Инструменты', 'Музыкальный плеер', 'Трек, который играет в Windows, с визуализатором и громкостью по приложениям.'],
+	['Инструменты', 'Превью карт в голосовании', 'Видно карту до того, как голосовать.'],
+	['Инструменты', 'Очки в таблице', 'DDNet, EGO и Legit прямо в табе, сердечки друзей.'],
+	['Инструменты', 'Twitch-чат', 'Чат стрима прямо в игре.'],
+	['Инструменты', 'Обновление в один клик', 'Клиент сам ищет новую версию и ставит её кнопкой в меню.'],
+].map((f, i) => Object.assign(f, { n: i + 1, big: !!f[3] }));
 
 const app = document.getElementById('app');
 let me = undefined; // undefined: not asked yet, null: signed out
@@ -291,9 +359,42 @@ function countUp(el, value) {
 
 // ---- the hero: a tee dashes in, shows its title, jumps and dashes off, with real motion blur ----
 // (every frame is the average of many sub-frames over a short "shutter" time)
+const TEE_NAMES = ['nameless tee', 'brainless tee', 'gores enjoyer', 'saver', 'hookmaster', 'aled', 'king страв'];
+function paintTee(c, img, x, ground, S, look, eyes, phase, k, moving, labels = true) {
+	if (!img.complete || !img.naturalWidth) return;
+	const bodyY = ground - S * 0.78 - 0;
+	const footY = ground - S * 0.5;
+	const run = moving ? Math.sin(phase) : 0;
+	const lift = (v) => (moving ? Math.max(0, v) * S * 0.1 : 0);
+	const f1 = x - S * 0.5 - S * 0.12 + run * S * 0.14, f2 = x - S * 0.5 + S * 0.12 - run * S * 0.14;
+	c.drawImage(img, 192, 64, 64, 32, f2, footY - lift(-run), S, S / 2);
+	c.drawImage(img, 96, 0, 96, 96, x - S / 2, bodyY - S / 2, S, S);
+	c.drawImage(img, 192, 64, 64, 32, f1, footY - lift(run), S, S / 2);
+	c.drawImage(img, 192, 32, 64, 32, f2, footY - lift(-run), S, S / 2);
+	c.drawImage(img, 0, 0, 96, 96, x - S / 2, bodyY - S / 2, S, S);
+	const es = S * 0.4, ex = x + look * S * 0.13, ey = bodyY - S * 0.06 - (eyes ? S * 0.03 : 0), sep = S * 0.12;
+	const eyeX = eyes ? 224 : 64;
+	c.drawImage(img, eyeX, 96, 32, 32, ex - sep - es / 2, ey - es / 2, es, es);
+	c.save();
+	c.translate(ex + sep, ey);
+	c.scale(-1, 1);
+	c.drawImage(img, eyeX, 96, 32, 32, -es / 2, -es / 2, es, es);
+	c.restore();
+	c.drawImage(img, 192, 32, 64, 32, f1, footY - lift(run), S, S / 2);
+	// name and title above, like in the game
+	if (!labels) return;
+	c.textAlign = 'center';
+	c.font = '600 15px Onest, system-ui, sans-serif';
+	c.fillStyle = TITLE_COLORS[k];
+	c.fillText(TITLES[k], x, bodyY - S * 0.5 - 28);
+	c.font = '500 14px Onest, system-ui, sans-serif';
+	c.fillStyle = '#e8e8e6';
+	c.fillText(TEE_NAMES[k], x, bodyY - S * 0.5 - 9);
+}
+
+
 let heroStop = null;
 function hero(canvas) {
-	const NAMES = ['nameless tee', 'brainless tee', 'gores enjoyer', 'saver', 'hookmaster', 'aled', 'king страв'];
 	const images = SKINS.map((src) => Object.assign(new Image(), { src }));
 	const ctx = canvas.getContext('2d');
 	const tmp = document.createElement('canvas');
@@ -301,7 +402,7 @@ function hero(canvas) {
 	const acc = document.createElement('canvas');
 	const actx = acc.getContext('2d');
 	let W = 0, H = 0, dpr = 1, raf = 0, alive = true;
-	const BG = '#111214';
+	const BG = '#0b0b0c';
 	const LOOP = 6.2;
 	const SHUTTER = 1 / 30;
 	const SUB = 16;
@@ -309,7 +410,7 @@ function hero(canvas) {
 	function resize() {
 		dpr = Math.min(window.devicePixelRatio || 1, 2);
 		W = Math.min(document.documentElement.clientWidth, 1400);
-		H = canvas.parentElement.clientHeight + 44;
+		H = canvas.clientHeight || 300;
 		canvas.style.width = `${W}px`;
 		canvas.width = Math.round(W * dpr);
 		canvas.height = Math.round(H * dpr);
@@ -324,7 +425,7 @@ function hero(canvas) {
 		const loop = Math.floor(t / LOOP);
 		const u = t - loop * LOOP;
 		const k = ((loop % 7) + 7) % 7;
-		const stop = W > 980 ? W / 2 + 290 : W / 2;
+		const stop = W > 980 ? W / 2 + Math.min(W * 0.24, 420) : W / 2;
 		let x, y = 0, look = 0, eyes = 0;
 		if (u < 1.0) {
 			x = -120 + (stop + 120) * easeOut(u / 1.0);
@@ -343,37 +444,6 @@ function hero(canvas) {
 			look = 1;
 		} else x = W + 300;
 		return { x, y, look, eyes, k };
-	}
-
-	function drawTee(c, img, x, ground, S, look, eyes, phase, k, moving) {
-		if (!img.complete || !img.naturalWidth) return;
-		const bodyY = ground - S * 0.78 - 0;
-		const footY = ground - S * 0.5;
-		const run = moving ? Math.sin(phase) : 0;
-		const lift = (v) => (moving ? Math.max(0, v) * S * 0.1 : 0);
-		const f1 = x - S * 0.5 - S * 0.12 + run * S * 0.14, f2 = x - S * 0.5 + S * 0.12 - run * S * 0.14;
-		c.drawImage(img, 192, 64, 64, 32, f2, footY - lift(-run), S, S / 2);
-		c.drawImage(img, 96, 0, 96, 96, x - S / 2, bodyY - S / 2, S, S);
-		c.drawImage(img, 192, 64, 64, 32, f1, footY - lift(run), S, S / 2);
-		c.drawImage(img, 192, 32, 64, 32, f2, footY - lift(-run), S, S / 2);
-		c.drawImage(img, 0, 0, 96, 96, x - S / 2, bodyY - S / 2, S, S);
-		const es = S * 0.4, ex = x + look * S * 0.13, ey = bodyY - S * 0.06 - (eyes ? S * 0.03 : 0), sep = S * 0.12;
-		const eyeX = eyes ? 224 : 64;
-		c.drawImage(img, eyeX, 96, 32, 32, ex - sep - es / 2, ey - es / 2, es, es);
-		c.save();
-		c.translate(ex + sep, ey);
-		c.scale(-1, 1);
-		c.drawImage(img, eyeX, 96, 32, 32, -es / 2, -es / 2, es, es);
-		c.restore();
-		c.drawImage(img, 192, 32, 64, 32, f1, footY - lift(run), S, S / 2);
-		// name and title above, like in the game
-		c.textAlign = 'center';
-		c.font = '600 15px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
-		c.fillStyle = TITLE_COLORS[k];
-		c.fillText(TITLES[k], x, bodyY - S * 0.5 - 28);
-		c.font = '500 14px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
-		c.fillStyle = '#e8e8e6';
-		c.fillText(NAMES[k], x, bodyY - S * 0.5 - 9);
 	}
 
 	function frame(now) {
@@ -401,7 +471,7 @@ function hero(canvas) {
 				tctx.setTransform(1, 0, 0, 1, 0, 0);
 				tctx.clearRect(rx, 0, rw, tmp.height);
 				tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-				drawTee(tctx, images[s.k], s.x, ground - s.y, S, s.look, s.eyes, ts * 22, s.k, moving);
+				paintTee(tctx, images[s.k], s.x, ground - s.y, S, s.look, s.eyes, ts * 22, s.k, moving);
 				// every sub-frame adds 1 / n: the sum is the average, a real motion blur
 				actx.drawImage(tmp, rx, 0, rw, tmp.height, rx, 0, rw, tmp.height);
 			}
@@ -411,7 +481,7 @@ function hero(canvas) {
 		}
 		// the ground
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-		ctx.fillStyle = '#25262a';
+		ctx.fillStyle = '#1d1e21';
 		ctx.fillRect(0, ground, W, 1);
 		raf = requestAnimationFrame(frame);
 	}
@@ -423,8 +493,8 @@ function hero(canvas) {
 			ctx.fillStyle = BG;
 			ctx.fillRect(0, 0, canvas.width, canvas.height);
 			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-			drawTee(ctx, images[6], W > 980 ? W / 2 + 290 : W / 2, H - 40, W > 600 ? 92 : 72, 0, 0, 0, 6, false);
-			ctx.fillStyle = '#25262a';
+			paintTee(ctx, images[6], W > 980 ? W / 2 + Math.min(W * 0.24, 420) : W / 2, H - 40, W > 600 ? 92 : 72, 0, 0, 0, 6, false);
+			ctx.fillStyle = '#1d1e21';
 			ctx.fillRect(0, H - 40, W, 1);
 		});
 	} else raf = requestAnimationFrame(frame);
@@ -470,87 +540,123 @@ function setNav(name) {
 }
 
 function leaderTable(players, highlight, animate) {
-	if (!players.length) return '<p class="muted">Пока никого. Создай аккаунт и привяжи клиент, чтобы попасть сюда первым.</p>';
+	if (!players.length) return '<p class="empty">Пока никого. Зарегистрируй игровой ник и сыграй пару забегов в FreedomClient, чтобы попасть сюда первым.</p>';
 	return `<div class="scroll"><table>
-		<thead><tr><th>#</th><th>Ник</th><th>Титул</th><th class="n">Очки</th><th class="n">Сейвы</th><th class="n">Аледы</th><th class="n hide-s">Забеги</th><th class="n">Часы</th></tr></thead>
-		<tbody>${players.map((p, i) => `<tr class="${highlight && p.nick === highlight ? 'me' : ''}${animate ? ' rv' : ''}" data-d="${i * 45}" data-dx="60">
-			<td class="rank">${p.rank}</td><td class="nick">${nickLink(p.nick)}</td><td>${title(p.title)}</td>
-			<td class="n">${num(p.score)}</td><td class="n">${num(p.saves)}</td><td class="n">${num(p.aleds)}</td><td class="n hide-s">${num(p.runs)}</td><td class="n">${hours(p.hours)}</td></tr>`).join('')}</tbody>
+		<thead><tr><th>#</th><th>Игрок</th><th>Титул</th><th class="n">Очки</th><th class="n hide-s">Сейвы</th><th class="n hide-s">Аледы</th><th class="n hide-s">Забеги</th><th class="n">Часы</th></tr></thead>
+		<tbody>${players
+			.map(
+				(p, i) => `<tr class="${p.rank <= 3 ? 'top' : ''}${highlight && p.nick === highlight ? ' me' : ''}${animate ? ' rv' : ''}" data-d="${Math.min(i, 12) * 40}" data-dx="70">
+			<td class="rank">${String(p.rank).padStart(2, '0')}</td><td class="nick">${nickLink(p.nick)}</td><td>${title(p.title)}</td>
+			<td class="n">${num(p.score)}</td><td class="n hide-s">${num(p.saves)}</td><td class="n hide-s">${num(p.aleds)}</td><td class="n hide-s">${num(p.runs)}</td><td class="n">${hours(p.hours)}</td></tr>`
+			)
+			.join('')}</tbody>
 	</table></div>`;
 }
 
-function ladder() {
-	return `<div class="ladder">${TITLES.map((name, i) => `<div class="t${i} title rv" data-d="${i * 70}" data-dx="70">${name}<span>${num(TITLE_SCORES[i])}+ очков</span></div>`).join('')}</div>
-	<p class="muted small" style="margin-top:18px">Очки = сейвы + 3 × аледы + забеги / 5. Клиент сам считает сейвы, аледы и забеги в команде, а титул видят все игроки FreedomClient над твоим ником.</p>`;
+const pad2 = (n) => String(n).padStart(2, '0');
+const label = (n, text) => `<span class="k"><i>${pad2(n)}</i>${text}</span>`;
+
+function pageHead(n, k, h, lead) {
+	return `<div class="ph">
+		<div class="rv" data-dx="-60">${label(n, k)}</div>
+		<h1 class="rv" data-d="60" data-dx="-120">${h}</h1>
+		${lead ? `<p class="lead rv" data-d="140" data-dx="-80">${lead}</p>` : ''}
+	</div>`;
 }
 
-function featuresHtml() {
-	return `
-		<div class="feat-big">${FEATURES_BIG.map(([name, text, tag], i) => `<div class="card rv" data-d="${(i % 2) * 110}" data-dx="${i % 2 ? 90 : -90}"><span class="tag">${tag}</span><b>${name}</b><p>${text}</p></div>`).join('')}</div>
-		<div class="feat-cols">${Object.entries(FEATURES)
-			.map(([group, items], g) => `<div><h4 class="rv" data-d="${g * 90}">${group}</h4><ul>${items.map(([name, text], i) => `<li class="rv" data-d="${g * 90 + i * 50}" data-dx="50">${name}<span>${text}</span></li>`).join('')}</ul></div>`)
-			.join('')}</div>`;
+function featureCells(list, big) {
+	return `<div class="cells${big ? ' big' : ''}">${list
+		.map(
+			(f, i) => `<div class="cell rv" data-cat="${f[0]}" data-d="${(i % 3) * 80}" data-dx="${60 + (i % 3) * 20}">
+				<span class="k"><span>${pad2(f.n)}</span><span>${f[0]}</span></span>
+				<b>${f[1]}</b><p>${f[2]}</p></div>`
+		)
+		.join('')}</div>`;
 }
 
-// ---- pages ----
+// little tees for the titles page: one per title, drawn once
+function ladderTees() {
+	const images = SKINS.map((src) => Object.assign(new Image(), { src }));
+	app.querySelectorAll('canvas[data-t]').forEach((canvas) => {
+		const k = Number(canvas.dataset.t);
+		const draw = () => {
+			const dpr = Math.min(window.devicePixelRatio || 1, 2);
+			const w = canvas.clientWidth, h = canvas.clientHeight;
+			canvas.width = w * dpr;
+			canvas.height = h * dpr;
+			const c = canvas.getContext('2d');
+			c.setTransform(dpr, 0, 0, dpr, 0, 0);
+			paintTee(c, images[k], w / 2, h - 4, Math.min(56, h * 0.62), 0.6, 0, 0, k, false, false);
+		};
+		if (images[k].complete) draw();
+		else images[k].addEventListener('load', draw);
+	});
+}
 
 const pages = {
-	async home(params, scrollTo) {
-		setNav(scrollTo ? 'features' : '');
+	async home() {
+		setNav('');
+		const top3 = FEATURES.filter((f) => f.big);
 		app.innerHTML = `
 			<div class="hero">
-				<h1 class="rv" data-dx="-140">Freedom<br>Client</h1>
-				<p class="lead rv" data-d="120" data-dx="-100">Бесплатный DDNet-клиент с открытым кодом. Статистика забегов, титулы, редактор глаз и ещё три десятка вещей, которых нет в обычном клиенте. Разрешён на всех серверах DDNet.</p>
-				<div class="row rv" data-d="220" data-dx="-80">
-					<a class="btn main" href="${DOWNLOAD}">Скачать для Windows и Linux</a>
-					<a class="btn" href="${DISCORD}">Discord</a>
-					<a class="btn" href="${GITHUB}">GitHub</a>
+				<div class="rv" data-dx="-60">${label(1, `DDNet-клиент · версия ${VERSION}`)}</div>
+				<h1><span class="rv" data-d="40" data-dx="-180">Freedom</span><span class="rv" data-d="120" data-dx="-180">Client</span></h1>
+				<div class="hero-bottom">
+					<p class="lead rv" data-d="220" data-dx="-90">Бесплатный клиент с открытым кодом. Статистика забегов, титулы над игроками, редактор глаз и ещё три десятка вещей, которых нет в обычном DDNet. Разрешён на всех серверах.</p>
+					<div class="rv" data-d="300" data-dx="-70">
+						<div class="row"><a class="btn main" href="${DOWNLOAD}">Скачать <span class="arr">→</span></a><a class="btn" href="${DISCORD}">Discord</a></div>
+						<div class="facts" style="margin-top:36px"><div><b id="f-online">0</b>сейчас в игре</div><div><b id="f-accounts">0</b>аккаунтов</div><div><b>3</b>системы</div></div>
+					</div>
 				</div>
-				<div class="facts rv" data-d="320" data-dx="-60"><div><b id="f-online">–</b>сейчас в игре</div><div><b id="f-accounts">–</b>аккаунтов</div></div>
+				<div class="hero-space"></div>
 				<canvas id="hero"></canvas>
 			</div>
 
-			<section id="features">
-				<h2 class="rv" data-dx="-60">Функции</h2>
-				<h3 class="rv" data-d="60" data-dx="-80">Всё, что нужно для забегов</h3>
-				<p class="lead rv" data-d="120" data-dx="-80">Клиент сам ищет обновления и ставит их одной кнопкой. Настройки лежат в своём файле и не мешают другим клиентам.</p>
-				${featuresHtml()}
+			<section>
+				<div class="sh">
+					<div><div class="rv" data-dx="-60">${label(2, 'Функции')}</div><h2 class="rv" data-d="60" data-dx="-100">Главное</h2></div>
+					<p class="lead rv" data-d="120" data-dx="-80">Клиент сам ищет обновления и ставит их одной кнопкой. Настройки лежат в своём файле и не мешают другим клиентам.</p>
+				</div>
+				${featureCells(top3, true)}
+				<div class="more"><a class="btn" href="#/features">Все ${FEATURES.length} функций <span class="arr">→</span></a></div>
 			</section>
 
 			<section>
-				<h2 class="rv" data-dx="-60">Лидерборд</h2>
-				<h3 class="rv" data-d="60" data-dx="-80">Кто больше всех спасает команду</h3>
-				<p class="lead rv" data-d="120" data-dx="-80">Зарегистрируй свой игровой ник, и статистика с часами в клиенте пойдут сюда сами.</p>
-				<div id="top" style="margin-top:22px"></div>
-				<p style="margin-top:14px"><a href="#/top">Весь лидерборд</a></p>
+				<div class="sh">
+					<div><div class="rv" data-dx="-60">${label(3, 'Лидерборд')}</div><h2 class="rv" data-d="60" data-dx="-100">Топ игроков</h2></div>
+					<p class="lead rv" data-d="120" data-dx="-80">Зарегистрируй игровой ник, и сейвы, аледы и часы в клиенте начнут считаться сами.</p>
+				</div>
+				<div id="top"></div>
+				<div class="more"><a class="btn" href="#/top">Весь лидерборд <span class="arr">→</span></a></div>
 			</section>
 
-			<section>
-				<h2 class="rv" data-dx="-60">Титулы</h2>
-				<h3 class="rv" data-d="60" data-dx="-80">От Нуба до Хакера</h3>
-				${ladder()}
-			</section>
-
-			<div class="cta rv" data-dx="0" data-dy="40">
-				<div><h3>Попади в лидерборд</h3><p class="muted" style="margin:0">Зарегистрируй игровой ник, и твои сейвы, аледы и часы в клиенте начнут считаться.</p></div>
-				<a class="btn main" href="${me ? '#/me' : '#/register'}">${me ? 'Мой аккаунт' : 'Создать аккаунт'}</a>
+			<div class="cta">
+				<h2 class="rv" data-dx="-120">${me ? `Привет, ${esc(me.nick)}` : 'Закрепи свой ник'}</h2>
+				<div class="row rv" data-d="100" data-dx="-60">${me ? '<a class="btn main" href="#/me">Мой аккаунт <span class="arr">→</span></a>' : '<a class="btn main" href="#/register">Создать аккаунт <span class="arr">→</span></a><a class="btn" href="#/titles">Титулы</a>'}</div>
 			</div>`;
 		heroStop = hero(document.getElementById('hero'));
 		reveals();
-		if (scrollTo) requestAnimationFrame(() => document.getElementById('features').scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth' }));
 		const [summary, top] = await Promise.all([api('/v1/summary'), api('/v1/top?by=score'), loadMe()]);
-		if (summary.online !== undefined) {
+		if (summary.online !== undefined && document.getElementById('f-online')) {
 			countUp(document.getElementById('f-online'), summary.online);
 			countUp(document.getElementById('f-accounts'), summary.accounts);
 		}
 		const box = document.getElementById('top');
 		if (!box) return;
-		box.innerHTML = top.players ? leaderTable(top.players.slice(0, 10), me && me.nick, true) : '<p class="muted">Не загрузилось.</p>';
+		box.innerHTML = top.players ? leaderTable(top.players.slice(0, 5), me && me.nick, true) : '<p class="empty">Не загрузилось.</p>';
 		reveals();
 	},
 
-	async features() {
-		return pages.home(new URLSearchParams(), true);
+	async features(params) {
+		setNav('features');
+		const cats = ['Все', 'Геймплей', 'Визуал', 'Инструменты'];
+		const cat = cats.includes(params.get('c')) ? params.get('c') : 'Все';
+		app.innerHTML = `${pageHead(2, 'Функции', 'Что умеет<br>клиент', 'Всё, что FreedomClient добавляет к обычному DDNet. Клиент сам ищет обновления и ставит их одной кнопкой.')}
+			<div class="bar"><div class="tabs">${cats.map((c) => `<a href="#/features${c === 'Все' ? '' : `?c=${encodeURIComponent(c)}`}" class="${c === cat ? 'on' : ''}">${c}</a>`).join('')}</div>
+			<span class="k">${FEATURES.filter((f) => cat === 'Все' || f[0] === cat).length} шт.</span></div>
+			${featureCells(FEATURES.filter((f) => cat === 'Все' || f[0] === cat))}
+			<div class="cta"><h2 class="rv" data-dx="-120">Попробуй сам</h2><div class="row rv" data-d="100" data-dx="-60"><a class="btn main" href="${DOWNLOAD}">Скачать <span class="arr">→</span></a><a class="btn" href="${GITHUB}">Исходный код</a></div></div>`;
+		reveals();
 	},
 
 	async top(params) {
@@ -558,29 +664,41 @@ const pages = {
 		const by = ['score', 'saves', 'aleds', 'runs', 'hours'].includes(params.get('by')) ? params.get('by') : 'score';
 		const page = Math.max(parseInt(params.get('page') || '0', 10) || 0, 0);
 		const names = { score: 'Очки', saves: 'Сейвы', aleds: 'Аледы', runs: 'Забеги', hours: 'Часы' };
-		app.innerHTML = `<h1 class="rv" data-dx="-80">Лидерборд</h1>
-			<p class="muted rv" data-d="80" data-dx="-60">Статистика и часы в FreedomClient считаются по игровому нику аккаунта.</p>
-			<div class="tabs" style="margin-top:22px">${Object.entries(names).map(([k, v]) => `<a href="#/top?by=${k}" class="${k === by ? 'on' : ''}">${v}</a>`).join('')}</div>
-			<div id="board"></div>`;
+		app.innerHTML = `${pageHead(3, 'Лидерборд', 'Лидерборд', 'Статистика и часы в FreedomClient считаются по игровому нику аккаунта.')}
+			<div class="bar"><div class="tabs">${Object.entries(names).map(([k, v]) => `<a href="#/top?by=${k}" class="${k === by ? 'on' : ''}">${v}</a>`).join('')}</div><span class="k" id="total"></span></div>
+			<div id="board" style="padding-bottom:80px"></div>`;
 		reveals();
 		const [r] = await Promise.all([api(`/v1/top?by=${by}&page=${page}`), loadMe()]);
 		const board = document.getElementById('board');
 		if (!board) return;
-		if (!r.players) return (board.innerHTML = '<p class="muted">Не загрузилось.</p>');
+		if (!r.players) return (board.innerHTML = '<p class="empty">Не загрузилось.</p>');
+		document.getElementById('total').textContent = `${num(r.total)} игроков`;
 		const last = Math.max(Math.ceil(r.total / r.size) - 1, 0);
 		board.innerHTML =
 			leaderTable(r.players, me && me.nick, true) +
 			(last > 0
-				? `<div class="pager"><span>${page > 0 ? `<a href="#/top?by=${by}&page=${page - 1}">← назад</a>` : ''}</span>
-				<span class="muted small">${page + 1} / ${last + 1}</span>
-				<span>${page < last ? `<a href="#/top?by=${by}&page=${page + 1}">дальше →</a>` : ''}</span></div>`
+				? `<div class="pager"><span>${page > 0 ? `<a class="btn" href="#/top?by=${by}&page=${page - 1}">← Назад</a>` : ''}</span>
+				<span class="k">${page + 1} / ${last + 1}</span>
+				<span>${page < last ? `<a class="btn" href="#/top?by=${by}&page=${page + 1}">Дальше <span class="arr">→</span></a>` : ''}</span></div>`
 				: '');
 		reveals();
 	},
 
 	async titles() {
 		setNav('titles');
-		app.innerHTML = `<h1 class="rv" data-dx="-80">Титулы</h1><p class="muted rv" data-d="80" data-dx="-60">Нуб → Новичок → Игрок → Опытный → Про → Мастер → Хакер</p>${ladder()}`;
+		app.innerHTML = `${pageHead(4, 'Титулы', 'От Нуба<br>до Хакера', 'Клиент сам считает твои сейвы, аледы и забеги. Титул видят над твоим ником все игроки FreedomClient.')}
+			<div class="ladder" style="margin-top:56px">${TITLES.map(
+				(name, i) => `<div class="lad rv" data-d="${i * 70}" data-dx="90">
+					<span class="num">${pad2(i + 1)}</span><canvas data-t="${i}"></canvas>
+					<span class="name t${i}">${name}</span><span class="pts">${i + 1 < TITLES.length ? `${num(TITLE_SCORES[i])}–${num(TITLE_SCORES[i + 1] - 1)}` : `${num(TITLE_SCORES[i])}+`}</span></div>`
+			).join('')}</div>
+			<div class="formula">
+				<div class="rv" data-dx="-60">${label(5, 'Как считаются очки')}</div>
+				<div class="rv" data-d="80" data-dx="-80"><div class="eq">очки = сейвы <span>+</span> 3 × аледы <span>+</span> забеги ÷ 5</div>
+				<p class="muted" style="margin-top:18px">Статистику ведёт сам клиент, а сайт следит, чтобы она росла не быстрее, чем можно играть.</p></div>
+			</div>
+			<div class="cta"><h2 class="rv" data-dx="-120">Какой титул у тебя?</h2><div class="row rv" data-d="100" data-dx="-60"><a class="btn main" href="${me ? '#/me' : '#/register'}">${me ? 'Мой аккаунт' : 'Узнать'} <span class="arr">→</span></a></div></div>`;
+		ladderTees();
 		reveals();
 	},
 
@@ -589,22 +707,14 @@ const pages = {
 		app.innerHTML = '';
 		const r = await api(`/v1/player/${encodeURIComponent(nick)}`);
 		if (!r.player) {
-			app.innerHTML = `<h1>${esc(nick)}</h1><p class="muted">Такого аккаунта нет.</p>`;
+			app.innerHTML = `<div class="simple"><h1>${esc(nick)}</h1><p class="lead">Такого аккаунта нет.</p><a class="btn" href="#/top">← Лидерборд</a></div>`;
 			return;
 		}
 		const p = r.player;
-		app.innerHTML = `
-			<h1 class="rv" data-dx="-80">${esc(p.nick)}</h1>
-			<p class="rv" data-d="70" data-dx="-60">${title(p.title)}${p.rank ? ` <span class="muted">· #${p.rank} в лидерборде</span>` : ''}${p.online ? ' <span class="muted">· сейчас в игре</span>' : ''}</p>
-			${p.linked || p.hours ? '' : '<p class="muted small">Ещё не играл в FreedomClient под этим ником.</p>'}
-			<div class="stats rv" data-d="140" data-dx="0" data-dy="30">
-				<div><b data-n="${p.score}">0</b><span>очки</span></div>
-				<div><b data-n="${p.saves}">0</b><span>сейвы</span></div>
-				<div><b data-n="${p.aleds}">0</b><span>аледы</span></div>
-				<div><b data-n="${p.runs}">0</b><span>забеги</span></div>
-				<div><b>${hours(p.hours)}</b><span>часов в клиенте</span></div>
-			</div>
-			<p class="muted small" style="margin-top:16px">Аккаунт с ${new Date(p.since * 1000).toLocaleDateString('ru-RU')}${p.seen ? ` · был в игре ${new Date(p.seen * 1000).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : ''}</p>`;
+		app.innerHTML = `${pageHead(3, `Игрок${p.rank ? ` · #${p.rank}` : ''}${p.online ? ' · сейчас в игре' : ''}`, esc(p.nick), '')}
+			<p class="rv" data-d="120" data-dx="-60" style="margin:28px 0 0;font-size:22px">${title(p.title)}</p>
+			${statsGrid(p)}
+			<p class="muted small" style="margin:24px 0 96px">${p.linked || p.hours ? '' : 'Ещё не играл в FreedomClient под этим ником. '}Аккаунт с ${new Date(p.since * 1000).toLocaleDateString('ru-RU')}${p.seen ? ` · был в игре ${new Date(p.seen * 1000).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : ''}</p>`;
 		app.querySelectorAll('[data-n]').forEach((b) => countUp(b, Number(b.dataset.n)));
 		reveals();
 	},
@@ -612,17 +722,16 @@ const pages = {
 	async register() {
 		setNav('account');
 		if (await loadMe()) return go('#/me');
-		app.innerHTML = `<h1>Регистрация</h1>
-			<p class="muted">Ник закрепляется за тобой: другие игроки под ним не получат твой титул.</p>
+		app.innerHTML = formPage(5, 'Аккаунт', 'Регистрация', 'Укажи свой игровой ник. По нему в лидерборд пойдут сейвы, аледы и часы в FreedomClient.', `
 			<form class="form" id="f">
 				<label>Игровой ник</label><input name="nick" maxlength="15" autocomplete="username" required>
-				<div class="hint">Точно как в DDNet. По нему считаются статистика и часы для лидерборда.</div>
+				<div class="hint">Точно как в DDNet, до 15 символов.</div>
 				<label>Почта</label><input name="email" type="email" autocomplete="email" required>
 				<label>Пароль</label><input name="password" type="password" minlength="8" autocomplete="new-password" required>
-				<button class="btn main">Создать аккаунт</button>
+				<button class="btn main">Создать аккаунт <span class="arr">→</span></button>
 				<div class="msg" id="m"></div>
-				<p class="small muted" style="margin-top:18px">Уже есть аккаунт? <a href="#/login">Войти</a></p>
-			</form>`;
+				<p class="small muted" style="margin-top:24px">Уже есть аккаунт? <a class="ul" href="#/login">Войти</a></p>
+			</form>`);
 		form(async (data) => {
 			const r = await api('/v1/auth/register', data);
 			if (r.error) return fail(err(r.error));
@@ -634,38 +743,36 @@ const pages = {
 	async 'check-mail'(params, _, devLink) {
 		setNav('account');
 		const email = sessionStorage.getItem('fc_mail') || '';
-		app.innerHTML = `<h1>Проверь почту</h1>
-			<p>Мы отправили письмо со ссылкой на <b>${esc(email)}</b>. Открой её, чтобы подтвердить аккаунт. Ссылка работает 48 часов.</p>
-			<p class="muted small">Нет письма? Посмотри в «Спаме».</p>
+		app.innerHTML = simple('Проверь почту', `<p class="lead">Мы отправили письмо со ссылкой на <b style="color:var(--text)">${esc(email)}</b>. Открой её, чтобы подтвердить аккаунт. Ссылка работает 48 часов.</p>
+			<p class="muted" style="margin:18px 0 28px">Нет письма? Посмотри в «Спаме».</p>
 			<button class="btn" id="again">Отправить ещё раз</button><div class="msg" id="m"></div>
-			${devLink ? `<p class="small muted" style="margin-top:20px">Тестовый режим, ссылка: <a href="${esc(devLink)}">${esc(devLink)}</a></p>` : ''}`;
+			${devLink ? `<p class="small muted" style="margin-top:20px">Тестовый режим, ссылка: <a class="ul" href="${esc(devLink)}">${esc(devLink)}</a></p>` : ''}`);
 		document.getElementById('again').onclick = async (e) => {
 			e.target.disabled = true;
 			const r = await api('/v1/auth/resend', { email });
 			msg(r.error ? err(r.error) : 'Отправили ещё раз.', !r.error);
-			if (r.dev_link) console.log(r.dev_link);
 			setTimeout(() => (e.target.disabled = false), 20000);
 		};
+		reveals();
 	},
 
 	async verify(params) {
 		setNav('account');
-		app.innerHTML = '<p class="muted">Проверяем ссылку…</p>';
+		app.innerHTML = simple('Проверяем…', '');
 		const r = await api('/v1/auth/verify', { token: params.get('t') || '' });
 		if (r.error === 'nick_taken') {
-			app.innerHTML = `<h1>Ник уже заняли</h1><p class="muted">Кто-то подтвердил этот ник раньше тебя. <a href="#/register">Зарегистрируйся</a> с другим ником.</p>`;
-			return;
+			app.innerHTML = simple('Ник уже заняли', `<p class="lead">Кто-то подтвердил этот ник раньше тебя.</p><p style="margin-top:28px"><a class="btn main" href="#/register">Другой ник <span class="arr">→</span></a></p>`);
+			return reveals();
 		}
 		if (!r.token) {
-			app.innerHTML = `<h1>Ссылка не подошла</h1><p class="muted">Она устарела или уже использована. Попробуй <a href="#/login">войти</a> или зарегистрироваться ещё раз.</p>`;
-			return;
+			app.innerHTML = simple('Ссылка не подошла', `<p class="lead">Она устарела или уже использована.</p><div class="row" style="margin-top:28px"><a class="btn main" href="#/login">Войти</a><a class="btn" href="#/register">Регистрация</a></div>`);
+			return reveals();
 		}
 		localStorage.setItem('fc_token', r.token);
 		history.replaceState(null, '', '#/verified');
 		await loadMe(true);
-		app.innerHTML = `<h1 class="rv" data-dx="-80">Почта подтверждена</h1><p>Ник <b>${esc(r.nick)}</b> теперь твой.</p>
-			<p class="muted">Осталось привязать клиент, чтобы статистика шла в лидерборд.</p>
-			<a class="btn main" href="#/me">В аккаунт</a>`;
+		app.innerHTML = simple('Почта подтверждена', `<p class="lead">Ник <b style="color:var(--text)">${esc(r.nick)}</b> теперь твой. Играй в FreedomClient под ним, и статистика с часами пойдут в лидерборд сами.</p>
+			<p style="margin-top:28px"><a class="btn main" href="#/me">В аккаунт <span class="arr">→</span></a></p>`);
 		reveals();
 	},
 
@@ -676,14 +783,14 @@ const pages = {
 	async login() {
 		setNav('account');
 		if (await loadMe()) return go('#/me');
-		app.innerHTML = `<h1>Вход</h1>
+		app.innerHTML = formPage(5, 'Аккаунт', 'Вход', 'Войди по игровому нику или почте.', `
 			<form class="form" id="f">
 				<label>Ник или почта</label><input name="login" autocomplete="username" required>
 				<label>Пароль</label><input name="password" type="password" autocomplete="current-password" required>
-				<button class="btn main">Войти</button>
+				<button class="btn main">Войти <span class="arr">→</span></button>
 				<div class="msg" id="m"></div>
-				<p class="small muted" style="margin-top:18px"><a href="#/register">Регистрация</a> · <a href="#/forgot">Забыл пароль</a></p>
-			</form>`;
+				<p class="small muted" style="margin-top:24px"><a class="ul" href="#/register">Регистрация</a> &nbsp;·&nbsp; <a class="ul" href="#/forgot">Забыл пароль</a></p>
+			</form>`);
 		form(async (data) => {
 			const r = await api('/v1/auth/login', data);
 			if (r.token) localStorage.setItem('fc_token', r.token);
@@ -699,30 +806,30 @@ const pages = {
 
 	async forgot() {
 		setNav('account');
-		app.innerHTML = `<h1>Новый пароль</h1>
+		app.innerHTML = formPage(5, 'Аккаунт', 'Новый пароль', 'Пришлём ссылку для смены пароля на почту аккаунта.', `
 			<form class="form" id="f">
 				<label>Почта аккаунта</label><input name="email" type="email" autocomplete="email" required>
-				<button class="btn main">Прислать ссылку</button><div class="msg" id="m"></div>
-			</form>`;
+				<button class="btn main">Прислать ссылку <span class="arr">→</span></button><div class="msg" id="m"></div>
+			</form>`);
 		form(async (data) => {
 			const r = await api('/v1/auth/forgot', data);
 			if (r.error) return fail(err(r.error));
 			msg('Если такой аккаунт есть, письмо уже в пути.', true);
-			if (r.dev_link) console.log(r.dev_link);
 		});
 	},
 
 	async reset(params) {
 		setNav('account');
-		app.innerHTML = `<h1>Новый пароль</h1>
+		app.innerHTML = formPage(5, 'Аккаунт', 'Новый пароль', 'Придумай новый пароль, минимум 8 символов.', `
 			<form class="form" id="f">
 				<label>Новый пароль</label><input name="password" type="password" minlength="8" autocomplete="new-password" required>
 				<button class="btn main">Сохранить</button><div class="msg" id="m"></div>
-			</form>`;
+			</form>`);
 		form(async (data) => {
 			const r = await api('/v1/auth/reset', { token: params.get('t'), password: data.password });
 			if (r.error) return fail(err(r.error));
-			app.innerHTML = `<h1>Пароль сменён</h1><p><a href="#/login">Войти</a></p>`;
+			app.innerHTML = simple('Пароль сменён', '<p style="margin-top:12px"><a class="btn main" href="#/login">Войти <span class="arr">→</span></a></p>');
+			reveals();
 		});
 	},
 
@@ -730,33 +837,36 @@ const pages = {
 		setNav('account');
 		if (!(await loadMe(true))) return go('#/login');
 		const p = me;
-		app.innerHTML = `
-			<h1>${esc(p.nick)}</h1>
-			<p>${title(p.title)} <span class="muted">· ${esc(p.email)}</span></p>
-			<div class="stats">
-				<div><b>${num(p.score)}</b><span>очки</span></div>
-				<div><b>${num(p.saves)}</b><span>сейвы</span></div>
-				<div><b>${num(p.aleds)}</b><span>аледы</span></div>
-				<div><b>${num(p.runs)}</b><span>забеги</span></div>
-				<div><b>${hours(p.hours)}</b><span>часов в клиенте</span></div>
+		app.innerHTML = `${pageHead(5, `Аккаунт · ${esc(p.email)}`, esc(p.nick), '')}
+			<p class="rv" data-d="120" data-dx="-60" style="margin:28px 0 0;font-size:22px">${title(p.title)}</p>
+			${statsGrid(p)}
+			<p class="muted" style="margin:24px 0 0">Статистика и часы идут в лидерборд сами, пока ты играешь в FreedomClient под ником <b style="color:var(--text)">${esc(p.nick)}</b>.</p>
+
+			<div class="sub" style="margin-top:56px;border-top:1px solid var(--line)">
+				<div>${label(6, 'Защита ника')}</div>
+				<div>
+					<p class="lead" style="margin-bottom:24px">${p.has_key ? 'Ник защищён: считается только клиент с твоим ключом, и титул над ником только у него.' : 'Необязательно. Если кто-то играет под твоим ником, создай ключ и вставь его в клиент. Тогда считаться будет только твой клиент.'}</p>
+					<div id="key"></div>
+					<button class="btn${p.has_key ? '' : ' main'}" id="newkey">${p.has_key ? 'Создать новый ключ' : 'Защитить ник ключом'}</button>
+					${p.has_key ? '<div class="hint">Старый ключ перестанет работать.</div>' : ''}
+				</div>
 			</div>
 
-			<p class="muted" style="margin-top:16px">Статистика и часы идут в лидерборд сами, пока ты играешь в FreedomClient под ником <b>${esc(p.nick)}</b>.</p>
+			<div class="sub">
+				<div>${label(7, 'Пароль')}</div>
+				<form class="form" id="f">
+					<label style="margin-top:0">Текущий пароль</label><input name="old" type="password" autocomplete="current-password" required>
+					<label>Новый пароль</label><input name="password" type="password" minlength="8" autocomplete="new-password" required>
+					<button class="btn">Сменить</button><div class="msg" id="m"></div>
+				</form>
+			</div>
 
-			<h2 style="margin-top:56px">Защита ника</h2>
-			<p class="muted">${p.has_key ? 'Ник защищён: считается только клиент с твоим ключом, и только у него титул над ником.' : 'Необязательно. Если кто-то играет под твоим ником, создай ключ и вставь его в клиент. Тогда считаться будет только твой клиент, и титул над ником будет только у тебя.'}</p>
-			<div id="key"></div>
-			<button class="btn${p.has_key ? '' : ' main'}" id="newkey">${p.has_key ? 'Создать новый ключ' : 'Защитить ник ключом'}</button>
-			${p.has_key ? '<div class="hint">Старый ключ перестанет работать.</div>' : ''}
-
-			<h2 style="margin-top:56px">Пароль</h2>
-			<form class="form" id="f">
-				<label>Текущий пароль</label><input name="old" type="password" autocomplete="current-password" required>
-				<label>Новый пароль</label><input name="password" type="password" minlength="8" autocomplete="new-password" required>
-				<button class="btn">Сменить</button><div class="msg" id="m"></div>
-			</form>
-
-			<div class="row" style="margin-top:48px"><a class="btn" href="#/u/${encodeURIComponent(p.nick)}">Публичный профиль</a><button class="btn" id="out">Выйти</button></div>`;
+			<div class="sub">
+				<div>${label(8, 'Ещё')}</div>
+				<div class="row"><a class="btn" href="#/u/${encodeURIComponent(p.nick)}">Публичный профиль <span class="arr">→</span></a><button class="btn" id="out">Выйти</button></div>
+			</div>`;
+		app.querySelectorAll('[data-n]').forEach((b) => countUp(b, Number(b.dataset.n)));
+		reveals();
 
 		document.getElementById('newkey').onclick = async (e) => {
 			if (!confirm(p.has_key ? 'Создать новый ключ? Старый перестанет работать.' : 'После этого считаться будет только клиент с ключом. Без ключа в клиенте статистика и часы перестанут идти. Продолжить?')) return;
@@ -766,9 +876,9 @@ const pages = {
 			if (!r.key) return alert(err(r.error));
 			document.getElementById('key').innerHTML = `<div class="box">
 				<p><b>Твой ключ.</b> Он показывается один раз, никому его не давай. Вставь его в клиент сейчас.</p>
-				<div class="key" id="k">${esc(r.key)}</div>
-				<div class="row" style="margin-top:10px"><button class="btn" id="copy">Скопировать</button></div>
-				<p class="small muted" style="margin-top:14px">В клиенте: Настройки → FreedomClient → Титулы → «Ключ аккаунта». Или в консоли (F1):<br><code>fc_account_key ${esc(r.key)}</code></p>
+				<div class="key">${esc(r.key)}</div>
+				<div class="row" style="margin-top:14px"><button class="btn" id="copy">Скопировать</button></div>
+				<p class="small muted" style="margin-top:16px">В клиенте: Настройки → FreedomClient → Титулы → «Ключ защиты ника». Или в консоли (F1):<br><code>fc_account_key ${esc(r.key)}</code></p>
 			</div>`;
 			document.getElementById('copy').onclick = () => navigator.clipboard.writeText(r.key).then(() => (document.getElementById('copy').textContent = 'Скопировано'));
 		};
@@ -787,6 +897,27 @@ const pages = {
 	},
 };
 
+function statsGrid(p) {
+	return `<div class="stats rv" data-d="180" data-dx="0" data-dy="40">
+		<div><b data-n="${p.score}">0</b><span>очки</span></div>
+		<div><b data-n="${p.saves}">0</b><span>сейвы</span></div>
+		<div><b data-n="${p.aleds}">0</b><span>аледы</span></div>
+		<div><b data-n="${p.runs}">0</b><span>забеги</span></div>
+		<div><b>${hours(p.hours)}</b><span>часов в клиенте</span></div>
+	</div>`;
+}
+
+function formPage(n, k, h, lead, formHtml) {
+	return `<div class="formwrap">
+		<div><div class="rv" data-dx="-60">${label(n, k)}</div><h1 class="rv" data-d="60" data-dx="-120">${h}</h1><p class="lead rv" data-d="120" data-dx="-80">${lead}</p></div>
+		<div class="rv" data-d="160" data-dx="60">${formHtml}</div>
+	</div>`;
+}
+
+function simple(h, body) {
+	return `<div class="simple"><h1 class="rv" data-dx="-120">${h}</h1><div class="rv" data-d="100" data-dx="-60">${body}</div></div>`;
+}
+
 // ---- helpers for forms ----
 
 function msg(text, ok) {
@@ -798,6 +929,7 @@ function msg(text, ok) {
 const fail = (text) => msg(text, false);
 
 function form(onSubmit) {
+	reveals();
 	const f = document.getElementById('f');
 	f.onsubmit = async (e) => {
 		e.preventDefault();
@@ -829,7 +961,7 @@ function route() {
 	pendingExtra = undefined;
 	const show = () => {
 		if (heroStop) heroStop(), (heroStop = null);
-		if (parts[0] !== 'features') window.scrollTo(0, 0);
+		window.scrollTo(0, 0);
 		app.classList.remove('out');
 		if (parts[0] === 'u' && parts[1]) return pages.user(params, decodeURIComponent(parts.slice(1).join('/')));
 		const page = pages[parts[0] || 'home'] || pages.home;
