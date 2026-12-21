@@ -977,6 +977,8 @@ function route() {
 	}
 }
 
+// a reload always opens the home page; links from emails (verify, reset) still work
+if (!/^#\/(verify|reset)\b/.test(location.hash) && location.hash && location.hash !== '#/') history.replaceState(null, '', location.pathname + location.search + '#/');
 window.addEventListener('hashchange', route);
 route();
 loadMe();
