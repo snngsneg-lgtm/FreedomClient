@@ -1,6 +1,6 @@
 # Сайт FreedomClient
 
-- **Страница** лежит на GitHub Pages: `page.html` (как `index.html`) → https://snngsneg-lgtm.github.io
+- **Страница** лежит на GitHub Pages: `page.html` (как `index.html`) → https://freedomclient.github.io
 - **API** (аккаунты, лидерборд, титулы, присутствие) работает на Cloudflare Worker `freedom-client.snngsneg.workers.dev`,
   в той же базе D1 (`DB`). Старые эндпоинты клиента (`/v1/presence`, `/v1/servers`, `/v1/eyes`) работают как раньше.
 - **Письма** уходят с freedomclient.noreply@gmail.com через сам Gmail.
@@ -26,17 +26,17 @@
 |---|---|---|
 | `GMAIL_USER` | Text | `freedomclient.noreply@gmail.com` |
 | `GMAIL_APP_PASSWORD` | **Secret** | пароль из шага 1 (пробелы можно оставить) |
-| `SITE_URL` | Text | `https://snngsneg-lgtm.github.io` |
+| `SITE_URL` | Text | `https://freedomclient.github.io` |
 | `MAIL_FROM_NAME` | Text | `FreedomClient` |
 
 4. **Deploy** ещё раз, если Cloudflare попросит. База и таблицы создадутся сами.
 
 ## Шаг 3. Сайт на GitHub Pages
 
-1. github.com → **New repository** → имя ровно `snngsneg-lgtm.github.io`, Public → Create.
+1. github.com → **New repository** → в организации `freedomclient` репозиторий с именем ровно `freedomclient.github.io`, Public → Create.
 2. **Add file → Upload files** → перетащи `page.html`, переименованный в `index.html` → Commit.
 3. **Settings → Pages** → Source: *Deploy from a branch*, Branch: `main`, папка `/ (root)` → Save.
-4. Через минуту сайт открывается на https://snngsneg-lgtm.github.io
+4. Через минуту сайт открывается на https://freedomclient.github.io
 
 ## Шаг 4. Клиент
 

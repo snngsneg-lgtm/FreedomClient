@@ -14,7 +14,7 @@
 // page signs in with a token in the Authorization header, not with a cookie.
 //
 // Settings (wrangler.toml [vars] or dashboard -> Settings -> Variables):
-//   SITE_URL        https://snngsneg-lgtm.github.io   (where the page is: links in the e-mails)
+//   SITE_URL        https://freedomclient.github.io   (where the page is: links in the e-mails)
 //   MAIL_FROM_NAME  FreedomClient
 //   GMAIL_USER      the Gmail address the mails come from, e.g. freedomclient.noreply@gmail.com
 // Secrets (dashboard: type Secret, or npx wrangler secret put ...):

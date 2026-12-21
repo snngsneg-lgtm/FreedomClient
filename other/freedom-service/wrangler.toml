@@ -8,6 +8,6 @@ database_name = "freedom-client"
 database_id = "PUT-YOUR-D1-DATABASE-ID-HERE" # npx wrangler d1 list
 
 [vars]
-SITE_URL = "https://snngsneg-lgtm.github.io"
+SITE_URL = "https://freedomclient.github.io"
 GMAIL_USER = "freedomclient.noreply@gmail.com"
 MAIL_FROM_NAME = "FreedomClient"
