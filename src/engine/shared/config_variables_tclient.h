@@ -123,6 +123,7 @@ MACRO_CONFIG_INT(FcSpecSelfViewZoom, fc_spec_self_view_zoom, 100, 40, 250, CFGFL
 MACRO_CONFIG_INT(FcSpecSelfViewCorner, fc_spec_self_view_corner, 3, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Corner of the own view: 0 top left, 1 top right, 2 bottom left, 3 bottom right")
 MACRO_CONFIG_INT(FcSpecSelfViewShowAll, fc_spec_self_view_showall, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Send /showall while the own view is shown, so players around you are sent too")
 MACRO_CONFIG_STR(FcServiceUrl, fc_service_url, 128, "https://freedom-client.snngsneg.workers.dev", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Freedom Client service (presence of Freedom players, short eyes preset codes); empty turns it off")
+MACRO_CONFIG_STR(FcAccountKey, fc_account_key, 64, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key of a protected nickname from the FreedomClient site: only this client counts for the nickname and wears its title")
 MACRO_CONFIG_INT(FcAntiIgnore, fc_anti_ignore, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Anti-ignore: a red exclamation mark above your tee when someone mentions you in the chat")
 MACRO_CONFIG_INT(FcAntiIgnoreTime, fc_anti_ignore_time, 4, 1, 15, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Seconds the anti-ignore mark stays above your tee")
 MACRO_CONFIG_INT(FcChatCursor, fc_chat_cursor, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "A mouse cursor while the chat is open: right click on a message to copy it or reply")

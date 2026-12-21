@@ -4,7 +4,9 @@ Allowed on every server in DDNet.
 
 ### Links
 
-[Discord](https://discord.gg/6Sk7sZyzvE)
+[Site, leaderboard and titles](https://freedomclient.github.io)
+
+[Discord](https://discord.gg/hFHsTse2SC)
 
 ### Download
 Get the latest version from [Releases](https://github.com/snngsneg-lgtm/FreedomClient/releases) (Windows and Linux).

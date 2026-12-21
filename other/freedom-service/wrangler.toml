@@ -1,0 +1,13 @@
+name = "freedom-client"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "freedom-client"
+database_id = "PUT-YOUR-D1-DATABASE-ID-HERE" # npx wrangler d1 list
+
+[vars]
+SITE_URL = "https://freedomclient.github.io"
+GMAIL_USER = "freedomclient.noreply@gmail.com"
+MAIL_FROM_NAME = "FreedomClient"
