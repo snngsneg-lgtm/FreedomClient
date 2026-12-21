@@ -157,9 +157,9 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 		Row.VSplitMid(&ButtonLeft, &ButtonRight, 5.0f);
 		static CButtonContainer s_DiscordButton, s_WebsiteButton;
 		if(DoButton_Menu(&s_DiscordButton, "Discord", 0, &ButtonLeft))
-			Client()->ViewLink("https://discord.gg/y7MUF7q5Tu");
+			Client()->ViewLink("https://discord.gg/hFHsTse2SC");
 		if(DoButton_Menu(&s_WebsiteButton, FreedomText("Сайт", "Website"), 0, &ButtonRight))
-			Client()->ViewLink("https://freedom.teeworlds.xyz");
+			Client()->ViewLink("https://freedomclient.github.io");
 
 		Right.HSplitTop(28.0f, &Label, &Right);
 		Ui()->DoLabel(&Label, FreedomText("Разработчики Freedom Client", "Freedom Client Developers"), 20.0f, TEXTALIGN_ML);

@@ -101,7 +101,7 @@ std::string JsonActivity(int ProcessId, uint64_t Nonce, int64_t StartTimestamp, 
 	Json.WriteAttribute("label");
 	Json.WriteStrValue("Discord");
 	Json.WriteAttribute("url");
-	Json.WriteStrValue("https://discord.gg/3DCChT7be");
+	Json.WriteStrValue("https://discord.gg/hFHsTse2SC");
 	Json.EndObject();
 	Json.EndArray();
 	Json.WriteAttribute("timestamps");
