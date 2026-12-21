@@ -2161,7 +2161,7 @@ void CMenus::RenderSettingsTClientInfo(CUIRect MainView)
 	static CButtonContainer s_Config, s_Profiles, s_Warlist, s_Chatbinds;
 	if(DoButtonLineSize_Menu(&s_Config, TCLocalize("TClient Settings"), 0, &TClientConfig, LineSize, false, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
 	{
-		Storage()->GetCompletePath(IStorage::TYPE_SAVE, s_aConfigDomains[ConfigDomain::DDNET].m_aConfigPath, aBuf, sizeof(aBuf)); // Freedom: one settings file
+		Storage()->GetCompletePath(IStorage::TYPE_SAVE, s_aConfigDomains[ConfigDomain::TCLIENT].m_aConfigPath, aBuf, sizeof(aBuf));
 		Client()->ViewFile(aBuf);
 	}
 	if(DoButtonLineSize_Menu(&s_Profiles, TCLocalize("Profiles"), 0, &ProfilesFile, LineSize, false, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
@@ -2742,7 +2742,7 @@ void CMenus::RenderSettingsTClientConfigs(CUIRect MainView)
 	auto DomainEnabled = [&](ConfigDomain Domain) {
 		if(Domain == ConfigDomain::DDNET)
 			return g_Config.m_TcUiShowDDNet != 0;
-		if(Domain == ConfigDomain::TCLIENT)
+		if(Domain == ConfigDomain::TCLIENT || Domain == ConfigDomain::FREEDOM) // Freedom: with the TClient ones
 			return g_Config.m_TcUiShowTClient != 0;
 		// only show DDNet and TClient domains
 		return false;
@@ -2814,6 +2814,7 @@ void CMenus::RenderSettingsTClientConfigs(CUIRect MainView)
 		{
 		case ConfigDomain::DDNET: return "DDNet";
 		case ConfigDomain::TCLIENT: return "TClient";
+		case ConfigDomain::FREEDOM: return "Freedom";
 		default: return "Other";
 		}
 	};

@@ -5,6 +5,8 @@
 
 #include <engine/client.h>
 #include <engine/discord.h>
+#include <engine/http.h>
+#include <engine/shared/json.h>
 #include <engine/shared/config.h>
 #include <engine/shared/jsonwriter.h>
 
@@ -12,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
+#include <memory>
 #include <string>
 
 #if defined(CONF_FAMILY_WINDOWS)
@@ -27,8 +30,9 @@
 namespace
 {
 constexpr const char *DISCORD_APPLICATION_ID = "1569066201773244598";
-constexpr const char *DISCORD_ASSET_KEY = "freedom_eagle"; // fallback when fc_discord_image is empty
-constexpr const char *DISCORD_INVITE_TEXT = "discord.gg/3DCChT7be";
+// the pictures of the application (Developer Portal, Rich Presence -> Art Assets): the first one is shown
+constexpr const char *DISCORD_ASSETS_URL = "https://discord.com/api/v10/oauth2/applications/1569066201773244598/assets";
+constexpr const char *DISCORD_OLD_ASSET_KEY = "freedom_eagle"; // the old default of fc_discord_image: means "from the portal" too
 constexpr int64_t ACTIVITY_UPDATE_INTERVAL = 5;
 
 enum
@@ -49,7 +53,7 @@ std::string JsonHandshake()
 	return std::move(Json.GetOutputString());
 }
 
-std::string JsonActivity(int ProcessId, uint64_t Nonce, int64_t StartTimestamp, bool Online, bool InMenu, const char *pMap, int Players, int MaxPlayers, const char *pPartyId)
+std::string JsonActivity(int ProcessId, uint64_t Nonce, int64_t StartTimestamp, bool Online, bool InMenu, const char *pMap, int Players, int MaxPlayers, const char *pPartyId, const char *pImage)
 {
 	CJsonStringWriter Json;
 	Json.BeginObject();
@@ -61,14 +65,10 @@ std::string JsonActivity(int ProcessId, uint64_t Nonce, int64_t StartTimestamp, 
 	Json.WriteIntValue(ProcessId);
 	Json.WriteAttribute("activity");
 	Json.BeginObject();
-	Json.WriteAttribute("name");
-	Json.WriteStrValue("Freedom Client");
-	// BestClient layout: invite link on the first line, the map below it. The player count is a Discord
-	// party (not text), so Discord draws that line exactly like BestClient's: the people icon, the muted
-	// font and "(5 of 63)" in the language of whoever looks at it. No small image (no skin).
+	// no "name": Discord shows the name of the application (Developer Portal), so a rename there shows up
+	// the map (or "В меню") under the name, the invite is only the "Discord" button. The player count is a
+	// Discord party (not text): the people icon, the muted font and "(5 of 63)" in the viewer's language.
 	(void)InMenu;
-	Json.WriteAttribute("details");
-	Json.WriteStrValue(DISCORD_INVITE_TEXT);
 	const bool OnServer = Online && pMap[0] != '\0';
 	char aState[128];
 	if(!OnServer)
@@ -94,19 +94,31 @@ std::string JsonActivity(int ProcessId, uint64_t Nonce, int64_t StartTimestamp, 
 		Json.EndArray();
 		Json.EndObject();
 	}
+	// a "Discord" button under the activity: the invite to the Freedom Client server
+	Json.WriteAttribute("buttons");
+	Json.BeginArray();
+	Json.BeginObject();
+	Json.WriteAttribute("label");
+	Json.WriteStrValue("Discord");
+	Json.WriteAttribute("url");
+	Json.WriteStrValue("https://discord.gg/3DCChT7be");
+	Json.EndObject();
+	Json.EndArray();
 	Json.WriteAttribute("timestamps");
 	Json.BeginObject();
 	Json.WriteAttribute("start");
 	Json.WriteIntValue(static_cast<int>(StartTimestamp));
 	Json.EndObject();
-	Json.WriteAttribute("assets");
-	Json.BeginObject();
-	Json.WriteAttribute("large_image");
-	// fc_discord_image: asset key or a direct https:// link (animated GIFs work as links)
-	Json.WriteStrValue(g_Config.m_FcDiscordImage[0] != '\0' ? g_Config.m_FcDiscordImage : DISCORD_ASSET_KEY);
-	Json.WriteAttribute("large_text");
-	Json.WriteStrValue("Freedom Client");
-	Json.EndObject();
+	if(pImage[0] != '\0')
+	{
+		Json.WriteAttribute("assets");
+		Json.BeginObject();
+		Json.WriteAttribute("large_image");
+		Json.WriteStrValue(pImage);
+		Json.WriteAttribute("large_text");
+		Json.WriteStrValue("Freedom Client");
+		Json.EndObject();
+	}
 	Json.EndObject();
 	Json.EndObject();
 	Json.WriteAttribute("nonce");
@@ -298,7 +310,7 @@ class CDiscord : public IDiscord
 #else
 		const int ProcessId = static_cast<int>(getpid());
 #endif
-		if(!SendPacket(DISCORD_OPCODE_FRAME, JsonActivity(ProcessId, ++m_Nonce, m_StartTimestamp, m_Online, m_InMenu, m_aMap, m_Players, m_MaxPlayers, m_aPartyId)))
+		if(!SendPacket(DISCORD_OPCODE_FRAME, JsonActivity(ProcessId, ++m_Nonce, m_StartTimestamp, m_Online, m_InMenu, m_aMap, m_Players, m_MaxPlayers, m_aPartyId, Image())))
 		{
 			Disconnect();
 			m_NextConnectionAttempt = time_get() + time_freq() * 5;
@@ -308,9 +320,60 @@ class CDiscord : public IDiscord
 		m_LastActivityUpdate = time_get();
 	}
 
+	// the picture: fc_discord_image (an asset key or a https:// link) when set, else the first picture of
+	// the application on the Developer Portal
+	std::shared_ptr<IHttpRequest> m_pAssetsRequest;
+	bool m_AssetsRequested = false;
+	char m_aPortalAsset[128] = "";
+
+	const char *Image() const
+	{
+		const char *pSetting = g_Config.m_FcDiscordImage;
+		if(pSetting[0] != '\0' && str_comp(pSetting, DISCORD_OLD_ASSET_KEY) != 0)
+			return pSetting;
+		return m_aPortalAsset;
+	}
+
+	void UpdatePortalAssets()
+	{
+		if(!m_AssetsRequested)
+		{
+			m_AssetsRequested = true;
+			if(IHttp *pHttp = Kernel()->RequestInterface<IHttp>())
+			{
+				m_pAssetsRequest = HttpGet(DISCORD_ASSETS_URL);
+				m_pAssetsRequest->Timeout(CTimeout{10000, 0, 500, 10});
+				m_pAssetsRequest->LogProgress(HTTPLOG::FAILURE);
+				pHttp->Run(m_pAssetsRequest);
+			}
+		}
+		if(!m_pAssetsRequest || !m_pAssetsRequest->Done())
+			return;
+		std::shared_ptr<IHttpRequest> pRequest = m_pAssetsRequest;
+		m_pAssetsRequest = nullptr;
+		if(pRequest->State() != EHttpState::DONE || pRequest->StatusCode() != 200)
+			return;
+		json_value *pRoot = pRequest->ResultJson();
+		if(!pRoot)
+			return;
+		if(pRoot->type == json_array && json_array_length(pRoot) > 0)
+		{
+			// a direct link to the picture: Discord shows it at once (a key can stay unresolved in its cache)
+			const json_value *pId = json_object_get(json_array_get(pRoot, 0), "id");
+			if(pId->type == json_string)
+			{
+				str_format(m_aPortalAsset, sizeof(m_aPortalAsset), "https://cdn.discordapp.com/app-assets/%s/%s.png", DISCORD_APPLICATION_ID, json_string_get(pId));
+				m_UpdateActivity = true;
+			}
+		}
+		json_value_free(pRoot);
+	}
+
 public:
 	~CDiscord() override
 	{
+		if(m_pAssetsRequest)
+			m_pAssetsRequest->Abort();
 		Disconnect();
 	}
 
@@ -344,6 +407,7 @@ public:
 		m_Enabled = Enabled;
 		if(!m_Enabled)
 			return;
+		UpdatePortalAssets();
 
 		if(!Connected() && time_get() >= m_NextConnectionAttempt)
 		{

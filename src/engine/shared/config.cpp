@@ -268,6 +268,25 @@ CConfigManager::CConfigManager()
 	}
 }
 
+// Freedom: the variables of config_variables_tclient.h that TClient itself does not have
+static bool IsFreedomOnlyVariable(const char *pScriptName)
+{
+	if(str_startswith(pScriptName, "fc_"))
+		return true;
+	static const char *const s_apNotInTClient[] = {
+		"tc_best_input_amount", "tc_best_input_interpolation", "tc_best_input_latency_comp", "tc_best_input_others",
+		"tc_best_input_smoothing", "tc_cloud_input_amount", "tc_cloud_input_others", "tc_delta_input_amount",
+		"tc_delta_input_others", "tc_f_input_amount", "tc_f_input_others", "tc_fast_input_mode",
+		"tc_frozen_tees_hud_expand_dir", "tc_meow_input_amount", "tc_meow_input_others", "tc_next_input_amount",
+		"tc_next_input_others", "tc_saiko_input_amount", "tc_saiko_input_others", "tc_saiko_plus_input_amount",
+		"tc_saiko_plus_input_others", "tc_snow_input_amount", "tc_snow_input_hook_amount",
+		"tc_snow_input_hook_amount_enabled", "tc_snow_input_others"};
+	for(const char *pName : s_apNotInTClient)
+		if(str_comp(pScriptName, pName) == 0)
+			return true;
+	return false;
+}
+
 void CConfigManager::Init()
 {
 	m_pConsole = Kernel()->RequestInterface<IConsole>();
@@ -276,8 +295,10 @@ void CConfigManager::Init()
 	ConfigDomain ConfigDomain;
 	const auto &&AddVariable = [this, &ConfigDomain](SConfigVariable *pVariable) {
 		pVariable->m_ConfigDomain = ConfigDomain;
-		if(ConfigDomain == ConfigDomain::TCLIENT || ConfigDomain == ConfigDomain::FREEDOM)
-			pVariable->m_ConfigDomain = ConfigDomain::DDNET; // Freedom: everything in settings_freedomclient.cfg
+		// Freedom: settings_tclient.cfg is shared with TClient: what TClient does not have goes to
+		// settings_freedomclient.cfg (fc_* and the inputs from other clients)
+		if(ConfigDomain == ConfigDomain::TCLIENT && IsFreedomOnlyVariable(pVariable->m_pScriptName))
+			pVariable->m_ConfigDomain = ConfigDomain::FREEDOM;
 		m_vpAllVariables.push_back(pVariable);
 		if((pVariable->m_Flags & CFGFLAG_GAME) != 0)
 			m_vpGameVariables.push_back(pVariable);

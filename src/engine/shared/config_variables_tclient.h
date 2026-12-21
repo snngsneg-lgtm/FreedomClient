@@ -100,7 +100,7 @@ MACRO_CONFIG_INT(FcOptimizerFpsFogCullMapTiles, fc_optimizer_fps_fog_cull_map_ti
 MACRO_CONFIG_INT(FcHighProcessPriority, fc_high_process_priority, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Set Freedom Client process priority to high")
 MACRO_CONFIG_INT(FcDiscordNormalProcessPriority, fc_discord_normal_process_priority, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Set Discord process priority to normal")
 MACRO_CONFIG_STR(FcTwitchChatNick, fc_twitch_chat_nick, 64, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Twitch channel for chat integration")
-MACRO_CONFIG_STR(FcDiscordImage, fc_discord_image, 256, "freedom_eagle", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Discord activity picture: an asset key from the Discord app or a direct https:// image/GIF link")
+MACRO_CONFIG_STR(FcDiscordImage, fc_discord_image, 256, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Discord activity picture: empty for the first picture of the app on the Developer Portal, or an asset key, or a direct https:// image/GIF link")
 MACRO_CONFIG_INT(FcAspectRatioMode, fc_aspect_ratio_mode, 0, 0, 4, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Aspect ratio mode (0=off, 1=5:4, 2=4:3, 3=3:2, 4=custom)")
 MACRO_CONFIG_INT(FcAspectRatioApplyMode, fc_aspect_ratio_apply_mode, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Aspect ratio apply mode (0=game, 1=full)")
 MACRO_CONFIG_INT(FcAspectRatioNum, fc_aspect_ratio_num, 16, 1, 100000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Custom aspect ratio numerator")

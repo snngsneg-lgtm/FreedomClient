@@ -4864,6 +4864,65 @@ static bool UnknownArgumentCallback(const char *pCommand, void *pUser)
 	return false;
 }
 
+// Freedom: Freedom Client 2.0 kept every setting (and the binds) in settings_freedomclient.cfg. Now that
+// file only has Freedom's own settings (DDNet and TClient have theirs in their files again): an old one
+// is kept as a backup, and only Freedom's own settings stay in it.
+static void MigrateFreedomSettings(IStorage *pStorage, IConfigManager *pConfigManager)
+{
+	const char *pFile = s_aConfigDomains[ConfigDomain::FREEDOM].m_aConfigPath;
+	IOHANDLE File = pStorage->OpenFile(pFile, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+	char *pText = io_read_all_str(File);
+	io_close(File);
+	if(!pText)
+		return;
+	std::vector<std::string> vLines;
+	bool Old = false;
+	for(const char *p = pText; *p;)
+	{
+		const char *pEnd = p;
+		while(*pEnd && *pEnd != '\n')
+			++pEnd;
+		std::string Line(p, pEnd - p);
+		if(!Line.empty() && Line.back() == '\r')
+			Line.pop_back();
+		if(str_startswith(Line.c_str(), "bind ") || str_startswith(Line.c_str(), "unbindall"))
+			Old = true; // binds belong to settings_ddnet.cfg
+		vLines.push_back(std::move(Line));
+		p = *pEnd ? pEnd + 1 : pEnd;
+	}
+	if(Old)
+	{
+		std::vector<std::string> vNames;
+		pConfigManager->PossibleConfigVariables(
+			"", CFGFLAG_SAVE, [](const SConfigVariable *pVariable, void *pUser) {
+				if(pVariable->m_ConfigDomain == ConfigDomain::FREEDOM)
+					static_cast<std::vector<std::string> *>(pUser)->emplace_back(pVariable->m_pScriptName);
+			},
+			&vNames);
+		if(IOHANDLE Backup = pStorage->OpenFile("settings_freedomclient_2.0_backup.cfg", IOFLAG_WRITE, IStorage::TYPE_SAVE))
+		{
+			io_write(Backup, pText, str_length(pText));
+			io_close(Backup);
+		}
+		std::string Kept;
+		for(const std::string &Line : vLines)
+		{
+			const std::string Name = Line.substr(0, Line.find(' '));
+			if(std::find(vNames.begin(), vNames.end(), Name) != vNames.end())
+				Kept += Line + "\n";
+		}
+		if(IOHANDLE Out = pStorage->OpenFile(pFile, IOFLAG_WRITE, IStorage::TYPE_SAVE))
+		{
+			io_write(Out, Kept.data(), Kept.size());
+			io_close(Out);
+		}
+		log_info("client", "settings_freedomclient.cfg: only Freedom's own settings kept, the old file is settings_freedomclient_2.0_backup.cfg");
+	}
+	free(pText);
+}
+
 static bool SaveUnknownCommandCallback(const char *pCommand, void *pUser)
 {
 	CClient *pClient = static_cast<CClient *>(pUser);
@@ -5252,19 +5311,15 @@ int main(int argc, const char **argv)
 
 	// execute config file
 	pConsole->SetUnknownCommandCallback(SaveUnknownCommandCallback, pClient);
-	// Freedom: the first start with settings_freedomclient.cfg: a player of an older Freedom Client
-	// (it wrote freedom_settings.cfg) keeps his settings, a new player starts with the defaults
-	if(!pStorage->FileExists(s_aConfigDomains[ConfigDomain::DDNET].m_aConfigPath, IStorage::TYPE_SAVE) &&
-		pStorage->FileExists("freedom_settings.cfg", IStorage::TYPE_SAVE))
+	// Freedom: settings_ddnet.cfg and settings_tclient.cfg are shared with DDNet and TClient, and
+	// settings_freedomclient.cfg only has Freedom's own settings (the defaults on the first start)
+	MigrateFreedomSettings(pStorage, pConfigManager);
+	const char *pFreedomFile = s_aConfigDomains[ConfigDomain::FREEDOM].m_aConfigPath;
+	if(!pStorage->FileExists(pFreedomFile, IStorage::TYPE_SAVE) && pStorage->FileExists("freedom_settings.cfg", IStorage::TYPE_SAVE))
 	{
-		for(const char *pOldFile : {"settings_ddnet.cfg", "settings_tclient.cfg", "freedom_settings.cfg"})
-		{
-			if(pStorage->FileExists(pOldFile, IStorage::TYPE_SAVE))
-			{
-				log_info("client", "taking the settings of '%s' over", pOldFile);
-				pConsole->ExecuteFile(pOldFile, IConsole::CLIENT_ID_UNSPECIFIED);
-			}
-		}
+		// Freedom Client 1.0 kept its own settings in freedom_settings.cfg
+		log_info("client", "taking the settings of 'freedom_settings.cfg' over");
+		pConsole->ExecuteFile("freedom_settings.cfg", IConsole::CLIENT_ID_UNSPECIFIED);
 	}
 	for(ConfigDomain ConfigDomain = ConfigDomain::START; ConfigDomain < ConfigDomain::NUM; ++ConfigDomain)
 	{
