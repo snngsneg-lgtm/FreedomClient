@@ -132,6 +132,7 @@ MACRO_CONFIG_INT(FcStatsSaves, fc_stats_saves, 0, 0, 2000000000, CFGFLAG_CLIENT 
 MACRO_CONFIG_INT(FcStatsAleds, fc_stats_aleds, 0, 0, 2000000000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Your aleds of all runs (titles)")
 MACRO_CONFIG_INT(FcStatsFreezes, fc_stats_freezes, 0, 0, 2000000000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "How often you fell into freeze in all runs")
 MACRO_CONFIG_INT(FcStatsRuns, fc_stats_runs, 0, 0, 2000000000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Your runs (titles)")
+MACRO_CONFIG_STR(FcAccountKey, fc_account_key, 48, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key of your account on the Freedom Client site: only the client with the key counts for your nickname and wears its title")
 MACRO_CONFIG_INT(FcTitles, fc_titles, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Titles of Freedom Client players above their names (from their run statistics)")
 MACRO_CONFIG_INT(FcTitlesSize, fc_titles_size, 100, 40, 200, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Size of the titles above the players in percent")
 MACRO_CONFIG_INT(FcFx, fc_fx, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Falling stuff in the game: snow, leaves or bottles land on the blocks and go away after a while")

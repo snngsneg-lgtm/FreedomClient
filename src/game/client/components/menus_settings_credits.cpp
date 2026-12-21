@@ -1410,6 +1410,41 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
 		Left.HSplitTop(16.0f, &Label, &Left);
 		Ui()->DoLabel(&Label, FreedomText("Нуб → Новичок → Игрок → Опытный → Про → Мастер → Хакер", "Noob → Rookie → Player → Skilled → Pro → Master → Hacker"), 10.0f, TEXTALIGN_ML, {.m_MaxWidth = Label.w});
+
+		// the account on the site: the key protects the nickname, the statistics go to the leaderboard
+		Left.HSplitTop(8.0f, nullptr, &Left);
+		Left.HSplitTop(20.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, FreedomText("Ключ защиты ника (с сайта):", "Nickname key (from the site):"), 14.0f, TEXTALIGN_ML);
+		Left.HSplitTop(4.0f, nullptr, &Left);
+		Left.HSplitTop(26.0f, &Row, &Left);
+		CUIRect KeyBox, SiteButton;
+		Row.VSplitRight(90.0f, &KeyBox, &SiteButton);
+		KeyBox.VSplitRight(6.0f, &KeyBox, nullptr);
+		static CLineInput s_AccountKey(g_Config.m_FcAccountKey, sizeof(g_Config.m_FcAccountKey));
+		s_AccountKey.SetHidden(!s_AccountKey.IsActive());
+		s_AccountKey.SetEmptyText("fc_...");
+		Ui()->DoClearableEditBox(&s_AccountKey, &KeyBox, 12.0f);
+		static CButtonContainer s_SiteButton;
+		if(DoButton_Menu(&s_SiteButton, FreedomText("Сайт", "Site"), 0, &SiteButton))
+		{
+			char aSite[256];
+			if(GameClient()->m_FreedomService.Url("/", aSite, sizeof(aSite)))
+				Client()->ViewLink(aSite);
+		}
+		char aAccount[128];
+		const CFreedomService &Service = GameClient()->m_FreedomService;
+		if(!g_Config.m_FcPresence || !Service.Enabled())
+			str_copy(aAccount, FreedomText("Включи присутствие, чтобы считалось на сайте", "Turn on presence to count on the site"));
+		else if(!Service.AccountKnown())
+			str_copy(aAccount, FreedomText("Аккаунт: проверится, когда зайдёшь на сервер", "Account: checked once you join a server"));
+		else if(Service.AccountNick()[0] != '\0')
+			str_format(aAccount, sizeof(aAccount), FreedomText("Аккаунт: %s, статистика идёт в лидерборд", "Account: %s, statistics go to the leaderboard"), Service.AccountNick());
+		else if(g_Config.m_FcAccountKey[0] != '\0')
+			str_copy(aAccount, FreedomText("Ключ не подошёл: создай новый на сайте", "The key did not fit: make a new one on the site"));
+		else
+			str_copy(aAccount, FreedomText("Ник не зарегистрирован на сайте", "The nickname is not registered on the site"));
+		Left.HSplitTop(18.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, aAccount, 11.0f, TEXTALIGN_ML, {.m_MaxWidth = Label.w});
 		EndFreedomSection(s_LeftColumn, Left, StartY);
 	}
 

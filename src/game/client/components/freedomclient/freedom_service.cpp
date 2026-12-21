@@ -12,6 +12,7 @@
 #include <engine/shared/jsonwriter.h>
 
 #include <game/client/gameclient.h>
+#include <game/version.h>
 
 #include <algorithm>
 
@@ -81,7 +82,25 @@ void CFreedomService::SendHeartbeat(const char *pServer, const std::vector<std::
 	Writer.WriteAttribute("title");
 	Writer.WriteIntValue(Title);
 	Writer.WriteAttribute("version");
-	Writer.WriteStrValue("1.0");
+	Writer.WriteStrValue(FREEDOM_CLIENT_VERSION);
+	// the key of the account on the site (Account page): only this client counts for the nickname
+	if(g_Config.m_FcAccountKey[0] != '\0')
+	{
+		Writer.WriteAttribute("key");
+		Writer.WriteStrValue(g_Config.m_FcAccountKey);
+	}
+	// the statistics go to the account of the nickname (the site limits how fast they can grow)
+	Writer.WriteAttribute("stats");
+	Writer.BeginObject();
+	Writer.WriteAttribute("saves");
+	Writer.WriteIntValue(g_Config.m_FcStatsSaves);
+	Writer.WriteAttribute("aleds");
+	Writer.WriteIntValue(g_Config.m_FcStatsAleds);
+	Writer.WriteAttribute("runs");
+	Writer.WriteIntValue(g_Config.m_FcStatsRuns);
+	Writer.WriteAttribute("freezes");
+	Writer.WriteIntValue(g_Config.m_FcStatsFreezes);
+	Writer.EndObject();
 	Writer.EndObject();
 	const std::string Json = Writer.GetOutputString();
 	m_pHeartbeat = HttpPostJson(aUrl, Json.c_str());
@@ -147,6 +166,9 @@ void CFreedomService::OnUpdate()
 							m_Titles[pTitles->u.object.values[i].name] = (int)pTitle->u.integer;
 					}
 				}
+				const json_value *pAccount = json_object_get(pRoot, "account");
+				str_copy(m_aAccount, pAccount->type == json_string ? json_string_get(pAccount) : "");
+				m_AccountKnown = true;
 				json_value_free(pRoot);
 			}
 		}
@@ -169,12 +191,13 @@ void CFreedomService::OnUpdate()
 		for(const std::string &Name : vNames)
 			Names += Name + "\n";
 		const int Title = GameClient()->m_RunStats.OwnTitle();
-		const bool Changed = m_HeartbeatServer != aServer || m_HeartbeatNames != Names || m_HeartbeatTitle != Title;
+		const bool Changed = m_HeartbeatServer != aServer || m_HeartbeatNames != Names || m_HeartbeatTitle != Title || m_HeartbeatKey != g_Config.m_FcAccountKey;
 		if(!vNames.empty() && !m_pHeartbeat && (Changed || Now - m_LastHeartbeat > time_freq() * HEARTBEAT_SECONDS))
 		{
 			m_HeartbeatServer = aServer;
 			m_HeartbeatNames = Names;
 			m_HeartbeatTitle = Title;
+			m_HeartbeatKey = g_Config.m_FcAccountKey;
 			SendHeartbeat(aServer, vNames, Title);
 		}
 	}
@@ -186,11 +209,10 @@ int CFreedomService::TitleOf(int ClientId) const
 {
 	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return -1;
-	// your own title is known without the service
+	const bool Service = Enabled() && g_Config.m_FcPresence;
+	auto It = Service ? m_Titles.find(GameClient()->m_aClients[ClientId].m_aName) : m_Titles.end();
+	// your own title: the one of your account on the site (what others see), else from your statistics
 	if(ClientId == GameClient()->m_aLocalIds[0] || (Client()->DummyConnected() && ClientId == GameClient()->m_aLocalIds[1]))
-		return GameClient()->m_RunStats.OwnTitle();
-	if(!Enabled() || !g_Config.m_FcPresence)
-		return -1;
-	auto It = m_Titles.find(GameClient()->m_aClients[ClientId].m_aName);
+		return m_aAccount[0] != '\0' && It != m_Titles.end() ? It->second : GameClient()->m_RunStats.OwnTitle();
 	return It != m_Titles.end() ? It->second : -1;
 }

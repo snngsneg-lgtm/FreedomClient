@@ -27,7 +27,7 @@ extern const char *GIT_SHORTREV_HASH;
 
 // Freedom: the version the updater compares with the tag of the latest GitHub release ("v1.1")
 #ifndef FREEDOM_CLIENT_VERSION
-#define FREEDOM_CLIENT_VERSION "2.01"
+#define FREEDOM_CLIENT_VERSION "2.02"
 #endif
 
 // custom

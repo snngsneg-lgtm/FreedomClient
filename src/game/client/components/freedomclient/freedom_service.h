@@ -34,6 +34,11 @@ public:
 	// the title of a player on the current server (CRunStats titles), -1 when unknown
 	int TitleOf(int ClientId) const;
 
+	// the account on the site this client counts for (from the last heartbeat), "" when none
+	const char *AccountNick() const { return m_aAccount; }
+	// a heartbeat was answered since the start (so AccountNick() is known)
+	bool AccountKnown() const { return m_AccountKnown; }
+
 private:
 	char m_aSessionId[24] = "";
 	std::shared_ptr<IHttpRequest> m_pHeartbeat;
@@ -43,7 +48,10 @@ private:
 	std::string m_HeartbeatServer;
 	std::string m_HeartbeatNames;
 	int m_HeartbeatTitle = -1;
+	std::string m_HeartbeatKey;
 	bool m_Joined = false;
+	char m_aAccount[32] = "";
+	bool m_AccountKnown = false;
 
 	std::unordered_map<std::string, int> m_Titles; // name -> title of the Freedom players here
 
