@@ -1410,6 +1410,17 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
 		Left.HSplitTop(16.0f, &Label, &Left);
 		Ui()->DoLabel(&Label, FreedomText("Нуб → Новичок → Игрок → Опытный → Про → Мастер → Хакер", "Noob → Rookie → Player → Skilled → Pro → Master → Hacker"), 10.0f, TEXTALIGN_ML, {.m_MaxWidth = Label.w});
+
+		// the key of a protected nickname from the site: only this client counts for it and wears its title
+		Left.HSplitTop(8.0f, nullptr, &Left);
+		Left.HSplitTop(20.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, FreedomText("Ключ защиты ника (с сайта, необязательно):", "Nickname key (from the site, optional):"), 14.0f, TEXTALIGN_ML);
+		Left.HSplitTop(4.0f, nullptr, &Left);
+		Left.HSplitTop(30.0f, &Row, &Left);
+		static CLineInput s_AccountKey(g_Config.m_FcAccountKey, sizeof(g_Config.m_FcAccountKey));
+		s_AccountKey.SetHidden(true);
+		s_AccountKey.SetEmptyText("fc_...");
+		Ui()->DoEditBox(&s_AccountKey, &Row, 14.0f);
 		EndFreedomSection(s_LeftColumn, Left, StartY);
 	}
 

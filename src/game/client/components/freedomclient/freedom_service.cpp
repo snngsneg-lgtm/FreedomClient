@@ -82,6 +82,24 @@ void CFreedomService::SendHeartbeat(const char *pServer, const std::vector<std::
 	Writer.WriteIntValue(Title);
 	Writer.WriteAttribute("version");
 	Writer.WriteStrValue("1.0");
+	// the run statistics: they go to the account of the nickname on the site (leaderboard)
+	Writer.WriteAttribute("stats");
+	Writer.BeginObject();
+	Writer.WriteAttribute("saves");
+	Writer.WriteIntValue(g_Config.m_FcStatsSaves);
+	Writer.WriteAttribute("aleds");
+	Writer.WriteIntValue(g_Config.m_FcStatsAleds);
+	Writer.WriteAttribute("runs");
+	Writer.WriteIntValue(g_Config.m_FcStatsRuns);
+	Writer.WriteAttribute("freezes");
+	Writer.WriteIntValue(g_Config.m_FcStatsFreezes);
+	Writer.EndObject();
+	// with an account key from the site (a protected nickname): only this client counts for it
+	if(g_Config.m_FcAccountKey[0] != '\0')
+	{
+		Writer.WriteAttribute("key");
+		Writer.WriteStrValue(g_Config.m_FcAccountKey);
+	}
 	Writer.EndObject();
 	const std::string Json = Writer.GetOutputString();
 	m_pHeartbeat = HttpPostJson(aUrl, Json.c_str());
