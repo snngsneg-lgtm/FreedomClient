@@ -302,6 +302,8 @@ void CStatusBar::OnRender()
 
 	if(!g_Config.m_TcStatusBar || !GameClient()->m_Snap.m_pGameInfoObj)
 		return;
+	if(g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideHud) // Freedom
+		return;
 
 	m_PlayerId = GameClient()->m_Snap.m_LocalClientId;
 	if(GameClient()->m_Snap.m_SpecInfo.m_Active)

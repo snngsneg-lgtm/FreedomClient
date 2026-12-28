@@ -408,6 +408,13 @@ void CChatBubbles::OnRender()
 	}
 
 	m_InputPreviewVisited = false;
+	if(g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideChat) // Freedom
+	{
+		for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
+			ExpireBubbles(ClientId);
+		ReleaseUnvisitedInputPreview();
+		return;
+	}
 
 	const CScreenRect ScreenRect = Graphics()->GetScreen();
 

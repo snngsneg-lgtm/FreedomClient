@@ -1018,6 +1018,8 @@ void CMenus::OnConsoleInit()
 	// Freedom: favorites and display names of local assets (freedom_assets.cfg)
 	ConfigManager()->RegisterCallback(AssetMetaSaveCallback, this, ConfigDomain::FREEDOMASSETS);
 	Console()->Register("fc_asset_favorite", "s[folder] s[name]", CFGFLAG_CLIENT, ConAssetFavorite, this, "Mark a local asset as favorite (listed first in Settings > Assets)");
+	Console()->Register("fc_asset_tab", "s[folder] s[tab]", CFGFLAG_CLIENT, ConAssetTab, this, "Add an own tab to a category of Settings > Assets");
+	Console()->Register("fc_asset_tab_add", "s[folder] s[tab] s[name]", CFGFLAG_CLIENT, ConAssetTabAdd, this, "Put a local asset into an own tab of Settings > Assets");
 	Console()->Register("fc_asset_name", "s[folder] s[name] s[display name]", CFGFLAG_CLIENT, ConAssetName, this, "Show a local asset under another name in Settings > Assets (the file is not renamed)");
 }
 

@@ -4,6 +4,7 @@
 #include <base/str.h>
 
 #include <engine/graphics.h>
+#include <engine/serverbrowser.h>
 #include <engine/shared/config.h>
 #include <engine/storage.h>
 #include <engine/textrender.h>
@@ -25,7 +26,7 @@ static constexpr int MIN_RUN_MS = 2000; // shorter runs (a reset right at the st
 
 // ---- titles -------------------------------------------------------------------------------------
 
-static const int gs_aTitleScores[CRunStats::NUM_TITLES] = {0, 10, 50, 150, 400, 1000, 2500};
+static const int gs_aTitleScores[CRunStats::NUM_TITLES] = {0, 50, 250, 1000, 2500, 5000, 10000};
 
 int CRunStats::TitleForScore(int Score)
 {
@@ -74,6 +75,7 @@ void CRunStats::ResetTracking()
 		m_aTrack[i] = STrack();
 		m_aLastAttackTick[i] = -1;
 		m_aHammerAttackTick[i] = -1000;
+		m_aKillTick[i] = -1000;
 	}
 }
 
@@ -87,8 +89,12 @@ void CRunStats::OnReset()
 {
 	if(m_Running)
 		EndRun(false);
+	for(int Conn = 0; Conn < NUM_DUMMIES; ++Conn)
+		CommitHeldRun(Conn);
 	m_Running = false;
+	m_OnGores = false;
 	m_LastRaceTick = -1;
+	m_Conn = g_Config.m_ClDummy;
 	m_Team = 0;
 	m_Current = SRun();
 	ResetTracking();
@@ -167,37 +173,80 @@ void CRunStats::CreditSave(STrack &Track, int Target, int Sign)
 	Track.m_CreditRun = m_RunSerial;
 }
 
+int CRunStats::RunDurationMs() const
+{
+	return (int)((int64_t)(m_LastTick - m_RunStartTick) * 1000 / std::max(1, Client()->GameTickSpeed()));
+}
+
 void CRunStats::EndRun(bool Finished)
 {
 	if(!m_Running)
 		return;
 	m_Running = false;
 	m_Current.m_Finished = Finished;
-	m_Current.m_DurationMs = (int)((int64_t)(Client()->GameTick(g_Config.m_ClDummy) - m_RunStartTick) * 1000 / std::max(1, Client()->GameTickSpeed()));
-	if(m_Current.m_DurationMs < MIN_RUN_MS && !Finished)
+	m_Current.m_DurationMs = RunDurationMs();
+	CommitRun(m_Current, m_OwnName);
+}
+
+// switched to the other connection: keep the run, it is not over
+void CRunStats::HoldRun()
+{
+	if(!m_Running)
+		return;
+	m_Running = false;
+	m_Current.m_DurationMs = RunDurationMs();
+	CommitHeldRun(m_Conn);
+	SHeldRun &Held = m_aHeldRuns[m_Conn];
+	Held.m_Valid = true;
+	Held.m_Run = m_Current;
+	Held.m_OwnName = m_OwnName;
+	Held.m_StartTick = m_RunStartTick;
+	Held.m_Team = m_Team;
+}
+
+void CRunStats::CommitHeldRun(int Conn)
+{
+	if(m_aHeldRuns[Conn].m_Valid)
+		CommitRun(m_aHeldRuns[Conn].m_Run, m_aHeldRuns[Conn].m_OwnName);
+	m_aHeldRuns[Conn] = SHeldRun();
+}
+
+// a run is over: your totals (titles) and the history
+void CRunStats::CommitRun(const SRun &Run, const std::string &OwnName)
+{
+	if(Run.m_DurationMs < MIN_RUN_MS && !Run.m_Finished)
 		return;
 
-	// your totals (titles)
-	const int LocalId = GameClient()->m_Snap.m_LocalClientId;
-	if(LocalId >= 0)
+	for(const SPlayer &Player : Run.m_vPlayers)
 	{
-		for(const SPlayer &Player : m_Current.m_vPlayers)
-		{
-			if(Player.m_Name != GameClient()->m_aClients[LocalId].m_aName)
-				continue;
-			g_Config.m_FcStatsSaves = std::min(g_Config.m_FcStatsSaves + Player.m_Saves, 2000000000);
-			g_Config.m_FcStatsAleds = std::min(g_Config.m_FcStatsAleds + Player.m_Aleds, 2000000000);
-			g_Config.m_FcStatsFreezes = std::min(g_Config.m_FcStatsFreezes + Player.m_Freezes, 2000000000);
-		}
+		if(Player.m_Name != OwnName)
+			continue;
+		g_Config.m_FcStatsSaves = std::min(g_Config.m_FcStatsSaves + Player.m_Saves, 2000000000);
+		g_Config.m_FcStatsAleds = std::min(g_Config.m_FcStatsAleds + Player.m_Aleds, 2000000000);
+		g_Config.m_FcStatsFreezes = std::min(g_Config.m_FcStatsFreezes + Player.m_Freezes, 2000000000);
 	}
 	g_Config.m_FcStatsRuns = std::min(g_Config.m_FcStatsRuns + 1, 2000000000);
 
-	m_vHistory.push_back(m_Current);
-	AppendHistory(m_Current);
+	m_vHistory.push_back(Run);
+	AppendHistory(Run);
 }
 
 void CRunStats::OnMessage(int MsgType, void *pRawMsg)
 {
+	const int KillTick = Client()->GameTick(g_Config.m_ClDummy);
+	if(MsgType == NETMSGTYPE_SV_KILLMSG)
+	{
+		const int Victim = ((const CNetMsg_Sv_KillMsg *)pRawMsg)->m_Victim;
+		if(Victim >= 0 && Victim < MAX_CLIENTS)
+			m_aKillTick[Victim] = KillTick;
+	}
+	else if(MsgType == NETMSGTYPE_SV_KILLMSGTEAM)
+	{
+		const int KilledTeam = ((const CNetMsg_Sv_KillMsgTeam *)pRawMsg)->m_Team;
+		for(int i = 0; i < MAX_CLIENTS; ++i)
+			if(GameClient()->m_Teams.Team(i) == KilledTeam)
+				m_aKillTick[i] = KillTick;
+	}
 	if(MsgType != NETMSGTYPE_SV_RACEFINISH || !m_Running)
 		return;
 	const CNetMsg_Sv_RaceFinish *pMsg = (const CNetMsg_Sv_RaceFinish *)pRawMsg;
@@ -205,9 +254,31 @@ void CRunStats::OnMessage(int MsgType, void *pRawMsg)
 		EndRun(true);
 }
 
+// by the game type (Gores, E-Gores, ...) or the name of the server (some have a game type of their own)
+bool CRunStats::IsGoresServer() const
+{
+	const auto IsGores = [](const CServerInfo &Info) {
+		for(const char *pText : {Info.m_aGameType, Info.m_aName})
+			for(const char *pWord : {"gores", "горес", "ГОРЕС", "Горес"})
+				if(str_find_nocase(pText, pWord))
+					return true;
+		return false;
+	};
+	if(IsGores(Client()->ServerInfo()) || str_find_nocase(GameClient()->m_GameInfo.m_aGameType, "gores"))
+		return true;
+	// the info of the server itself can come later
+	if(GameClient()->m_ConnectServerInfo.has_value() && IsGores(*GameClient()->m_ConnectServerInfo))
+		return true;
+	const IServerBrowser::CServerEntry *pEntry = ServerBrowser()->Find(Client()->ServerAddress());
+	return pEntry && IsGores(pEntry->m_Info);
+}
+
 void CRunStats::OnNewSnapshot()
 {
 	if(!g_Config.m_FcRunStats || Client()->State() != IClient::STATE_ONLINE)
+		return;
+	m_OnGores = m_OnGores || IsGoresServer();
+	if(!m_OnGores)
 		return;
 	const int LocalId = GameClient()->m_Snap.m_LocalClientId;
 	if(LocalId < 0 || LocalId >= MAX_CLIENTS)
@@ -218,19 +289,56 @@ void CRunStats::OnNewSnapshot()
 	// team 0: only you are counted (the others there are not your team)
 	const bool Solo = Team == TEAM_FLOCK;
 	const bool InTeam = Team >= TEAM_FLOCK && Team < TEAM_SUPER;
+	const auto &Snap = GameClient()->m_Snap;
+	const bool Spectating = Snap.m_SpecInfo.m_Active;
+	// from this snapshot: LastRaceTick() is updated only after the components, so right after switching to the
+	// dummy it still has the race of the other one
+	const bool RaceKnown = !Spectating && Snap.m_pGameInfoObj && Snap.m_pLocalCharacter;
+	const int RaceTick = RaceKnown && (Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_RACETIME) && GameClient()->m_GameInfo.m_Race ? -Snap.m_pGameInfoObj->m_WarmupTimer : -1;
+
+	// switched between you and the dummy: in the same team it is the same run, else the run waits for you
+	const int Conn = g_Config.m_ClDummy;
+	if(Conn != m_Conn)
+	{
+		if(!m_Running || Team != m_Team || Solo || (RaceKnown && RaceTick != m_LastRaceTick))
+		{
+			HoldRun();
+			m_LastRaceTick = -2; // look at the race of this one anew
+			m_Team = Team;
+		}
+		m_Conn = Conn;
+	}
+	m_LastTick = Tick;
+	m_OwnName = GameClient()->m_aClients[LocalId].m_aName;
+
 	if(Team != m_Team && m_Running)
 		EndRun(false); // left the team
 	m_Team = Team;
 
 	// runs: crossing the start line starts one, a reset (no race time) or a new start ends it
-	const bool Spectating = GameClient()->m_Snap.m_SpecInfo.m_Active;
-	const int RaceTick = Spectating ? -1 : GameClient()->LastRaceTick();
-	if(RaceTick != m_LastRaceTick)
+	if(Spectating)
+	{
+		// only looking around (/spec, /pause): the race goes on, unless you were killed meanwhile
+		if(m_Running && (GameClient()->m_aClients[LocalId].m_Team == TEAM_SPECTATORS || m_aKillTick[LocalId] > m_RunStartTick))
+			EndRun(false);
+	}
+	else if(RaceKnown && RaceTick != m_LastRaceTick)
 	{
 		if(m_Running)
 			EndRun(false);
-		if(RaceTick >= 0 && InTeam)
+		SHeldRun &Held = m_aHeldRuns[Conn];
+		if(Held.m_Valid && RaceTick >= 0 && Held.m_StartTick == RaceTick && Held.m_Team == Team)
+		{
 			StartRun(RaceTick);
+			m_Current = Held.m_Run;
+			Held = SHeldRun();
+		}
+		else
+		{
+			CommitHeldRun(Conn);
+			if(RaceTick >= 0 && InTeam)
+				StartRun(RaceTick);
+		}
 		m_LastRaceTick = RaceTick;
 	}
 	if(!InTeam)
@@ -752,7 +860,7 @@ const CRunStats::SRun *CRunStats::ShownRun(bool ForcePreview) const
 		}
 		return &s_Preview;
 	}
-	if(!g_Config.m_FcRunStats || Client()->State() != IClient::STATE_ONLINE || !(m_Team >= TEAM_FLOCK && m_Team < TEAM_SUPER))
+	if(!g_Config.m_FcRunStats || !m_OnGores || Client()->State() != IClient::STATE_ONLINE || !(m_Team >= TEAM_FLOCK && m_Team < TEAM_SUPER))
 		return nullptr;
 	if(m_Current.m_vPlayers.empty())
 		return nullptr;
@@ -793,7 +901,7 @@ void CRunStats::Render(bool ForcePreview)
 	const CUIRect Rect = GetRect(ForcePreview);
 	if(!pRun || Rect.w <= 0.0f)
 		return;
-	if(!ForcePreview && HudLayout::MenuFade() <= 0.0f)
+	if(!ForcePreview && (HudLayout::MenuFade() <= 0.0f || (g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideHud)))
 		return;
 
 	const float HudHeight = HudLayout::CANVAS_HEIGHT;

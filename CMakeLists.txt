@@ -2871,6 +2871,10 @@ if(CLIENT)
     components/freedomclient/app_volume.h
     components/freedomclient/freedom_service.cpp
     components/freedomclient/freedom_service.h
+    components/freedomclient/eye_comfort.cpp
+    components/freedomclient/eye_comfort.h
+    components/freedomclient/freedom_input.cpp
+    components/freedomclient/freedom_input.h
     components/freedomclient/falling_fx.cpp
     components/freedomclient/falling_fx.h
     components/freedomclient/map_previews.cpp

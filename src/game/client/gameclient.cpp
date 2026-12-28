@@ -207,7 +207,8 @@ void CGameClient::OnConsoleInit()
 					      &m_SnapTap, // bestclient
 					      &m_ShowPoints, // bestclient
 					      &m_BcTools, // bestclient
-					      &m_HudEditor}); // bestclient: drawn over everything
+					      &m_HudEditor, // bestclient: drawn over everything
+					      &m_EyeComfort}); // Freedom: the warm filter, over everything
 
 	// build the input stack
 	m_vpInput.insert(m_vpInput.end(), {&m_KeyBinder, // this will take over all input when we want to bind a key
@@ -772,6 +773,7 @@ void CGameClient::OnReset()
 	m_ReceivedDDNetPlayerFinishTimesMillis = false;
 	m_ReceivedPreInput = false;
 	m_CloudInput.Reset();
+	m_FreedomInput.Reset();
 
 	m_Teams.Reset();
 	m_GameWorld.Clear();
@@ -865,6 +867,8 @@ void CGameClient::UpdatePositions()
 	if(m_FastPractice.Enabled() && m_Snap.m_SpecInfo.m_Active)
 		m_FastPractice.SyncFromPrediction();
 	// bestclient
+	if(IsFreedomInputActive() && Predict())
+		m_FreedomInput.UpdateFrame(*this);
 	UpdateRenderedCharacters();
 }
 
@@ -2934,6 +2938,9 @@ void CGameClient::OnPredict()
 	const bool SnowInputMode = m_SnowInput.IsActive();
 	const bool SnowHookLogic = SnowInputMode && m_SnowInput.UseHookLogic(*this);
 	const bool NextInputMode = g_Config.m_TcFastInput && g_Config.m_TcFastInputMode == TC_INPUT_MODE_NEXT && TClientInputs::EffectiveOffsetTicks() > 0.0f;
+	// Freedom: Old Fast (TClient 10.8.2): the fast input only on the last predicted tick, no dummy fast input,
+	// and the world of the tick before the last one is kept
+	const bool OldFastMode = g_Config.m_TcFastInput && g_Config.m_TcFastInputMode == TC_INPUT_MODE_OLD_FAST && !CloudInputMode && !SnowInputMode;
 
 	const float FastInputOffsetTicks = CloudInputMode ? 0.0f : TClientInputs::EffectiveOffsetTicks();
 	int FastInputTicks = CloudInputMode ? m_CloudInput.SelfTickOffset() : TClientInputs::PredictionTicks(FastInputOffsetTicks);
@@ -2945,9 +2952,16 @@ void CGameClient::OnPredict()
 		FastInputOthers = m_SnowInput.Others();
 		FastInputTicksOthers = FastInputOthers ? FastInputTicks : 0;
 	}
+	// Freedom: our own mode chooses the ticks by itself and picks the states of your tee every frame
+	const bool FreedomInputMode = IsFreedomInputActive();
+	if(FreedomInputMode)
+		FastInputTicks = m_FreedomInput.BeginPrediction(*this, pLocalChar, pDummyChar);
 	const int FinalTickRegular = Client()->PredGameTick(g_Config.m_ClDummy);
 	const int FinalTickSelf = FinalTickRegular + FastInputTicks;
 	const int FinalTickOthers = FinalTickRegular + FastInputTicksOthers;
+	// Freedom: the tick that the previous predicted world and the predicted character are taken from. It
+	// draws the projectiles and starts the ghost, those must not run ahead by all the ticks of our mode.
+	const int PredictedCharTick = FreedomInputMode ? FinalTickRegular + 1 : FinalTickSelf;
 
 	int LocalTee = g_Config.m_ClDummy ^ m_IsDummySwapping;
 	int DummyTee = LocalTee ^ 1;
@@ -2955,7 +2969,7 @@ void CGameClient::OnPredict()
 	for(int Tick = Client()->GameTick(g_Config.m_ClDummy) + 1; Tick <= FinalTickSelf; Tick++)
 	{
 		// fetch the previous characters
-		if(Tick == FinalTickSelf)
+		if(Tick == PredictedCharTick)
 		{
 			m_PrevPredictedWorld.CopyWorld(&m_PredictedWorld);
 			m_PredictedPrevChar = pLocalChar->GetCore();
@@ -2997,7 +3011,7 @@ void CGameClient::OnPredict()
 			if(pDummyChar)
 				pDummyInputData = &PracticeNeutralDummyInput;
 		}
-		else if(FastInputTicks > 0 && Tick > FinalTickRegular)
+		else if(FastInputTicks > 0 && Tick > FinalTickRegular && (!OldFastMode || Tick == FinalTickSelf))
 		{
 			if(SnowInputMode)
 				pInputData = &m_SnowInput.Input(LocalTee);
@@ -3005,7 +3019,7 @@ void CGameClient::OnPredict()
 				pInputData = CloudInputMode ? &m_CloudInput.Input(LocalTee) : &m_Controls.m_aFastInput[LocalTee];
 			// Cloud and the Saiko-like modes don't predict the dummy with fast input (Meow / Snow do, like in MeowClient)
 			const bool UseDummyFastInput = CloudInputMode ? m_CloudInput.Mode() != TC_INPUT_MODE_CLOUD :
-									(g_Config.m_TcFastInputMode != TC_INPUT_MODE_SAIKO && g_Config.m_TcFastInputMode != TC_INPUT_MODE_SAIKO_PLUS && g_Config.m_TcFastInputMode != TC_INPUT_MODE_NEXT);
+									(g_Config.m_TcFastInputMode != TC_INPUT_MODE_SAIKO && g_Config.m_TcFastInputMode != TC_INPUT_MODE_SAIKO_PLUS && g_Config.m_TcFastInputMode != TC_INPUT_MODE_NEXT && !OldFastMode);
 			if(UseDummyFastInput && GetDummyFastInput(DummyFastInput, pDummyInputData, pDummyChar, LocalTee, DummyTee))
 				pDummyInputData = &DummyFastInput;
 		}
@@ -3040,7 +3054,7 @@ void CGameClient::OnPredict()
 		m_PredictedWorld.m_WorldConfig.m_PredictEvents = TempPredEventState;
 
 		// fetch the current characters
-		if(Tick == FinalTickSelf)
+		if(Tick == PredictedCharTick)
 		{
 			m_PredictedChar = pLocalChar->GetCore();
 			m_aClients[m_Snap.m_LocalClientId].m_Predicted = pLocalChar->GetCore();
@@ -3077,6 +3091,8 @@ void CGameClient::OnPredict()
 				m_aClients[i].m_aPredPos[Tick % 200] = pChar->Core()->m_Pos;
 				m_aClients[i].m_aPredTick[Tick % 200] = Tick;
 			}
+		if(FreedomInputMode)
+			m_FreedomInput.StoreTick(Tick, pLocalChar, pDummyChar);
 
 		// check if we want to trigger effects
 		if(Tick > m_aLastNewPredictedTick[Dummy] && (Tick <= FinalTickRegular))
@@ -3123,7 +3139,14 @@ void CGameClient::OnPredict()
 			m_RegularPredictedWorld.CopyWorldClean(&m_PredictedWorld);
 	}
 
-	if(FastInputTicks > 0)
+	if(FreedomInputMode)
+		m_FreedomInput.EndPrediction(*this);
+
+	if(FastInputTicks > 0 && OldFastMode)
+	{
+		m_PredictedWorld.CopyWorld(&m_PrevPredictedWorld);
+	}
+	else if(FastInputTicks > 0)
 	{
 		m_PredictedWorld.CopyWorld(&m_RegularPredictedWorld);
 		// m_PrevPredictedWorld.CopyWorld(&m_PrevRegularPredictedWorld); // not sure if this is worth performance cost, it seems to not matter
@@ -4611,9 +4634,13 @@ void CGameClient::UpdateRenderedCharacters()
 				if(AntiPingGunfire() && ((pChar->m_NinjaJetpack && pChar->m_FreezeTime == 0) || m_Snap.m_aCharacters[i].m_Cur.m_Weapon != WEAPON_NINJA || m_Snap.m_aCharacters[i].m_Cur.m_Weapon == m_aClients[i].m_Predicted.m_ActiveWeapon))
 				{
 					m_aClients[i].m_RenderCur.m_AttackTick = pChar->GetAttackTick();
+					if(IsFreedomInputActive())
+						m_FreedomInput.ApplyAttack(i, m_aClients[i].m_RenderCur);
 					if(m_Snap.m_aCharacters[i].m_Cur.m_Weapon != WEAPON_NINJA && !(pChar->m_NinjaJetpack && pChar->Core()->m_ActiveWeapon == WEAPON_GUN))
 						m_aClients[i].m_RenderCur.m_Weapon = m_aClients[i].m_Predicted.m_ActiveWeapon;
 				}
+				if(IsFreedomInputActive())
+					m_FreedomInput.ApplyHook(i, m_aClients[i].m_RenderPrev, m_aClients[i].m_RenderCur);
 			}
 			else
 			{
@@ -4639,6 +4666,20 @@ void CGameClient::UpdateRenderedCharacters()
 				}
 				else if(g_Config.m_TcFastInput && TClientInputs::AnyOthers() && !g_Config.m_TcAntiPingImproved)
 					Pos = GetFastInputPos(i);
+				else if(IsFreedomInputActive() && TClientInputs::AnyOthers())
+				{
+					// Freedom: the improved antiping ends at the last real tick, the way from there is added as
+					// far as it trusts the prediction
+					const int PredTick = Client()->PredGameTick(g_Config.m_ClDummy);
+					const vec2 FastPos = GetFastInputPos(i);
+					if(!m_aClients[i].m_ValidAntipingSmooth)
+						Pos = FastPos;
+					else if(PredTick > 0 && m_aClients[i].m_aPredTick[(PredTick - 1) % 200] == PredTick - 1 && m_aClients[i].m_aPredTick[PredTick % 200] == PredTick)
+					{
+						const vec2 RegularPos = mix(m_aClients[i].m_aPredPos[(PredTick - 1) % 200], m_aClients[i].m_aPredPos[PredTick % 200], Client()->PredIntraGameTick(g_Config.m_ClDummy));
+						Pos += (FastPos - RegularPos) * std::clamp(1.0f - m_aClients[i].m_Uncertainty, 0.0f, 1.0f);
+					}
+				}
 
 				if(g_Config.m_TcShowOthersGhosts && g_Config.m_TcSwapGhosts && !(m_aClients[i].m_FreezeEnd > 0 && g_Config.m_TcHideFrozenGhosts))
 					Pos = UnpredPos;
@@ -4915,6 +4956,13 @@ vec2 CGameClient::GetFastInputPos(int ClientId)
 		return Pos;
 	}
 
+	// Freedom: the other tees are drawn at the same time, by the common code below
+	if(IsFreedomInputActive() && IsFastInputLocalClient(ClientId))
+	{
+		m_FreedomInput.RenderPos(*this, ClientId, Pos);
+		return Pos;
+	}
+
 	if(g_Config.m_TcFastInputMode == TC_INPUT_MODE_F)
 	{
 		static vec2 s_aOffsetSmooth[MAX_CLIENTS];
@@ -5108,10 +5156,13 @@ vec2 CGameClient::GetFreezePos(int ClientId)
 	m_SmoothTick = SmoothTick;
 	m_SmoothIntraTick = SmoothIntra;
 
+	const bool IsLocal = IsFastInputLocalClient(ClientId);
+	const bool FreedomInputLocal = IsLocal && IsFreedomInputActive();
+	if(FreedomInputLocal && MixAmount >= 1.0f)
+		return GetFastInputPos(ClientId);
 	const float FastInputOffsetTicks = TClientInputs::EffectiveOffsetTicks();
 	const int FastInputTicks = TClientInputs::PredictionTicks(FastInputOffsetTicks);
 	const bool FastInputOthers = TClientInputs::AnyOthers();
-	const bool IsLocal = IsFastInputLocalClient(ClientId);
 	const int FastInputTicksClient = IsLocal ? FastInputTicks : (FastInputOthers ? TClientInputs::PredictionTicksOthers(FastInputOffsetTicks) : 0);
 	if(!IsLocal && FastInputTicksClient > 0 && TClientInputs::ImmediateOthers())
 		return GetFastInputPos(ClientId);
@@ -5124,8 +5175,16 @@ vec2 CGameClient::GetFreezePos(int ClientId)
 		m_aClients[ClientId].m_aPredTick[(SmoothTick - 1) % 200] == SmoothTick - 1 &&
 		m_aClients[ClientId].m_aPredTick[SmoothTick % 200] == SmoothTick)
 		Pos = TClientInputs::BestInterpolate(m_aClients[ClientId].m_aPredPos[(SmoothTick - 1) % 200], m_aClients[ClientId].m_aPredPos[SmoothTick % 200], SmoothIntra, BestInputInterpolationEnabled);
+	if(FreedomInputLocal)
+		Pos += m_FreedomInput.VisualOffset(*this, ClientId, Pos);
 
 	return Pos;
+}
+
+bool CGameClient::IsFreedomInputActive() const
+{
+	// the practice mode has its own prediction
+	return m_FreedomInput.IsActive() && !m_FastPractice.Active();
 }
 
 bool CGameClient::IsFastInputLocalClient(int ClientId) const
@@ -6194,6 +6253,15 @@ bool CGameClient::CheckNewInput()
 		return m_SnowInput.CheckNewInput(m_Controls);
 	if(m_CloudInput.IsActive())
 		return m_CloudInput.CheckNewInput(m_Controls);
+	if(m_FreedomInput.IsActive())
+	{
+		CNetObj_PlayerInput aBefore[NUM_DUMMIES];
+		std::copy(std::begin(m_Controls.m_aFastInput), std::end(m_Controls.m_aFastInput), std::begin(aBefore));
+		const bool NewInput = m_Controls.CheckNewInput();
+		if(NewInput)
+			m_FreedomInput.OnInput(aBefore, m_Controls.m_aFastInput);
+		return NewInput;
+	}
 	return m_Controls.CheckNewInput();
 }
 

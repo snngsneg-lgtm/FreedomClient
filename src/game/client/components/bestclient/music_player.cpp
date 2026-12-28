@@ -3897,7 +3897,7 @@ public:
 
 	void UpdateHudReservation(CMusicPlayer *pOwner)
 	{
-		if(!HudLayout::IsEnabled(HudLayout::MODULE_MUSIC_PLAYER) || g_Config.m_BcMusicPlayer == 0 || (g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideSongPlayer))
+		if(!HudLayout::IsEnabled(HudLayout::MODULE_MUSIC_PLAYER) || g_Config.m_BcMusicPlayer == 0 || (g_Config.m_ClFocusMode && (g_Config.m_ClFocusModeHideHud || g_Config.m_ClFocusModeHideSongPlayer)))
 		{
 			ResetHudState();
 			return;
@@ -4056,6 +4056,26 @@ void CMusicPlayer::EnsureImpl()
 {
 	if(!m_pImpl)
 		m_pImpl = std::make_unique<CImpl>();
+}
+
+void CMusicPlayer::OnConsoleInit()
+{
+	Console()->Register("fc_music_next", "", CFGFLAG_CLIENT, ConMusicNext, this, "Music player: next track");
+	Console()->Register("fc_music_prev", "", CFGFLAG_CLIENT, ConMusicPrev, this, "Music player: previous track");
+}
+
+void CMusicPlayer::ConMusicNext(IConsole::IResult *pResult, void *pUserData)
+{
+	CMusicPlayer *pSelf = static_cast<CMusicPlayer *>(pUserData);
+	if(pSelf->m_pImpl && pSelf->m_pImpl->m_pProviderThread) // only while the music player is on
+		pSelf->m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::NEXT);
+}
+
+void CMusicPlayer::ConMusicPrev(IConsole::IResult *pResult, void *pUserData)
+{
+	CMusicPlayer *pSelf = static_cast<CMusicPlayer *>(pUserData);
+	if(pSelf->m_pImpl && pSelf->m_pImpl->m_pProviderThread)
+		pSelf->m_pImpl->m_pProviderThread->SendCommand(EProviderCommand::PREVIOUS);
 }
 
 void CMusicPlayer::OnReset()
@@ -4315,7 +4335,7 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 		return;
 	if(!ForcePreview && g_Config.m_BcMusicPlayer == 0)
 		return;
-	if(!ForcePreview && g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideSongPlayer)
+	if(!ForcePreview && g_Config.m_ClFocusMode && (g_Config.m_ClFocusModeHideHud || g_Config.m_ClFocusModeHideSongPlayer))
 		return;
 
 	SNowPlayingSnapshot Snapshot = m_pImpl->m_Snapshot;

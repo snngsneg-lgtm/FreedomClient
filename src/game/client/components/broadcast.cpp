@@ -38,6 +38,8 @@ void CBroadcast::OnRender()
 	// Freedom: hidden together with the HUD while the menu is open
 	if(HudLayout::MenuFade() <= 0.0f)
 		return;
+	if(g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideHud && !GameClient()->m_HudEditor.IsActive())
+		return;
 
 	RenderServerBroadcast();
 }

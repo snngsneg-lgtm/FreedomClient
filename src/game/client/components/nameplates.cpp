@@ -888,6 +888,8 @@ public:
 // bestclient: height of the nameplate above the tee (used by chat bubbles)
 float CNamePlates::GetNamePlateOffset(int ClientId) const
 {
+	if(g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideNames) // Freedom
+		return 0.0f;
 	if(!m_pData || ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return 0.0f;
 	const CNamePlate &NamePlate = m_pData->m_aNamePlates[ClientId];
@@ -898,6 +900,9 @@ float CNamePlates::GetNamePlateOffset(int ClientId) const
 
 void CNamePlates::RenderNamePlateGame(vec2 Position, const CNetObj_PlayerInfo *pPlayerInfo, float Alpha)
 {
+	if(g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideNames) // Freedom
+		return;
+
 	// Get screen edges to avoid rendering offscreen
 	CScreenRect ScreenRect = Graphics()->GetScreen();
 

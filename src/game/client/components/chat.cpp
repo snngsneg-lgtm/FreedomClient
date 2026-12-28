@@ -1573,6 +1573,9 @@ void CChat::OnRender()
 	if(!g_Config.m_ClShowChat)
 #endif
 		return;
+	// Freedom: the focus mode hides the messages, they are there while you write or hold the chat key
+	if(g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideChat && m_Mode == MODE_NONE && !m_Show && !GameClient()->m_HudEditor.IsActive())
+		return;
 
 	y -= ScaledFontSize;
 

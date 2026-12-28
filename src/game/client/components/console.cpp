@@ -1465,6 +1465,46 @@ void CGameConsole::OnRender()
 				pConsole->m_NewLineCounter = 0;
 		}
 
+		// Freedom: a scrollbar on the right of the log: drag it, or click the track to jump there
+		int ScrollTotalLines = 0;
+		for(CInstance::CBacklogEntry *pCount = pConsole->m_Backlog.First(); pCount; pCount = pConsole->m_Backlog.Next(pCount))
+		{
+			if(pCount->m_LineCount == -1)
+				pConsole->UpdateEntryTextAttributes(pCount);
+			ScrollTotalLines += pCount->m_LineCount;
+		}
+		const int ScrollVisibleLines = std::max(1, pConsole->m_LinesRendered);
+		const int ScrollMax = std::max(0, ScrollTotalLines - ScrollVisibleLines);
+		const CUIRect ScrollTrack = {Screen.w - 9.0f, RowHeight + 4.0f, 5.0f, std::max(0.0f, y - RowHeight - 6.0f)};
+		const CUIRect ScrollHit = {Screen.w - 18.0f, ScrollTrack.y, 18.0f, ScrollTrack.h};
+		const float ScrollThumbH = ScrollMax > 0 ? std::clamp(ScrollTrack.h * ScrollVisibleLines / (float)std::max(1, ScrollTotalLines), std::min(14.0f, ScrollTrack.h), ScrollTrack.h) : ScrollTrack.h;
+		const float ScrollRange = std::max(0.0f, ScrollTrack.h - ScrollThumbH);
+		const auto &&ScrollThumbY = [&]() {
+			const float Scrolled = ScrollMax > 0 ? std::clamp(pConsole->m_BacklogCurLine / (float)ScrollMax, 0.0f, 1.0f) : 0.0f;
+			return ScrollTrack.y + (1.0f - Scrolled) * ScrollRange;
+		};
+		static bool s_ScrollDragging = false;
+		static float s_ScrollGrab = 0.0f;
+		const vec2 ScrollMouse = GetMousePosition();
+		if(m_ConsoleState == CONSOLE_OPEN && ScrollMax > 0 && pConsole->m_MouseIsPress && ScrollHit.Inside(m_ButtonPressPosition))
+		{
+			m_ButtonPressed = true; // no text selection while dragging the bar
+			if(!s_ScrollDragging)
+			{
+				s_ScrollDragging = true;
+				const float ThumbTop = ScrollThumbY();
+				s_ScrollGrab = (ScrollMouse.y >= ThumbTop && ScrollMouse.y <= ThumbTop + ScrollThumbH) ? ScrollMouse.y - ThumbTop : ScrollThumbH * 0.5f;
+			}
+			const float T = ScrollRange > 0.0f ? std::clamp((ScrollMouse.y - s_ScrollGrab - ScrollTrack.y) / ScrollRange, 0.0f, 1.0f) : 1.0f;
+			pConsole->m_BacklogCurLine = round_to_int((1.0f - T) * ScrollMax);
+			pConsole->m_BacklogLastActiveLine = pConsole->m_BacklogCurLine;
+			pConsole->m_HasSelection = false;
+		}
+		else
+		{
+			s_ScrollDragging = false;
+		}
+
 		// render console log (current entry, status, wrap lines)
 		CInstance::CBacklogEntry *pEntry = pConsole->m_Backlog.Last();
 		float OffsetY = 0.0f;
@@ -1616,6 +1656,15 @@ void CGameConsole::OnRender()
 		Graphics()->ClipDisable();
 
 		pConsole->m_BacklogLastActiveLine = pConsole->m_BacklogCurLine;
+
+		// Freedom: the scrollbar (only when the log does not fit)
+		if(ScrollMax > 0 && ScrollRange > 0.0f)
+		{
+			const bool ScrollHot = s_ScrollDragging || ScrollHit.Inside(ScrollMouse);
+			ScrollTrack.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, ScrollHot ? 0.10f : 0.05f), IGraphics::CORNER_ALL, ScrollTrack.w * 0.5f);
+			const CUIRect Thumb = {ScrollTrack.x, ScrollThumbY(), ScrollTrack.w, ScrollThumbH};
+			Thumb.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, s_ScrollDragging ? 0.6f : (ScrollHot ? 0.45f : 0.28f)), IGraphics::CORNER_ALL, ScrollTrack.w * 0.5f);
+		}
 
 		if(m_WantsSelectionCopy && !SelectionString.empty())
 		{

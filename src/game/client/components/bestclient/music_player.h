@@ -2,6 +2,8 @@
 #ifndef GAME_CLIENT_COMPONENTS_BESTCLIENT_MUSIC_PLAYER_H
 #define GAME_CLIENT_COMPONENTS_BESTCLIENT_MUSIC_PLAYER_H
 
+#include <engine/console.h>
+
 #include <game/client/component.h>
 #include <game/client/ui_rect.h>
 
@@ -27,6 +29,7 @@ public:
 
 	int Sizeof() const override { return sizeof(*this); }
 
+	void OnConsoleInit() override;
 	void OnReset() override;
 	void OnUpdate() override;
 	void OnRender() override;
@@ -46,6 +49,10 @@ private:
 
 	void RenderMusicPlayer(bool ForcePreview);
 	void EnsureImpl();
+
+	// Freedom: fc_music_next and fc_music_prev, for binds
+	static void ConMusicNext(IConsole::IResult *pResult, void *pUserData);
+	static void ConMusicPrev(IConsole::IResult *pResult, void *pUserData);
 
 	// Freedom: scoreboard controls
 	char m_SeekSliderId = 0;

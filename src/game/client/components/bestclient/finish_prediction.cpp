@@ -147,7 +147,7 @@ void CFinishPrediction::OnRender()
 		return;
 	if(GameClient()->m_HudEditor.IsActive())
 		return;
-	if(!g_Config.m_ClShowhud)
+	if(!g_Config.m_ClShowhud || (g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideHud))
 		return;
 
 	Render(false);

@@ -43,6 +43,7 @@
 #include "components/bestclient/snap_tap.h"
 #include "components/bestclient/process_priority.h"
 #include "components/bestclient/rollback_demo.h"
+#include "components/freedomclient/eye_comfort.h"
 #include "components/bestclient/twitch_chat.h"
 #include "components/binds.h"
 #include "components/broadcast.h"
@@ -86,6 +87,7 @@
 #include "components/tclient/bindwheel.h"
 #include "components/tclient/cloud_input.h"
 #include "components/tclient/snow_input.h"
+#include "components/freedomclient/freedom_input.h"
 #include "components/tclient/custom_communities.h"
 #include "components/tclient/inputs.h"
 #include "components/tclient/mod.h"
@@ -220,9 +222,11 @@ public:
 	CControls m_Controls;
 	CCloudInput m_CloudInput;
 	CSnowInput m_SnowInput;
+	CFreedomInput m_FreedomInput; // Freedom: our own fast input mode
 	COptimizer m_Optimizer;
 	CProcessPriority m_ProcessPriority;
 	CRollbackDemo m_RollbackDemo; // bestclient
+	CEyeComfort m_EyeComfort; // Freedom: warm filter over everything
 	CTwitchChat m_TwitchChat;
 	CCursorTrail m_CursorTrail; // bestclient
 	CSnapTap m_SnapTap; // bestclient
@@ -1041,6 +1045,7 @@ public:
 	vec2 GetFreezePos(int ClientId);
 	vec2 GetFastInputPos(int ClientId);
 	bool IsFastInputLocalClient(int ClientId) const;
+	bool IsFreedomInputActive() const;
 
 	int m_MultiViewTeam;
 	float m_MultiViewPersonalZoom;

@@ -2365,8 +2365,12 @@ void CHud::OnRender()
 		const bool HideHudInFocusMode = g_Config.m_ClFocusModeHideHud;
 		const bool HideUIInFocusMode = g_Config.m_ClFocusModeHideUI;
 
-		if(FocusModeActive && HideHudInFocusMode)
+		if(FocusModeActive && HideHudInFocusMode && !HudEditorActive)
 		{
+			// Freedom: a vote and a lost connection are still shown
+			GameClient()->m_Voting.Render();
+			if(Client()->State() != IClient::STATE_DEMOPLAYBACK)
+				RenderConnectionWarning();
 			RenderCursor();
 			return;
 		}

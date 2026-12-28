@@ -453,6 +453,8 @@ void CInfoMessages::OnRender()
 	// Freedom: the killfeed slides out to the right while the menu opens and is hidden after
 	if(HudLayout::MenuFade() <= 0.0f)
 		return;
+	if(g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideHud && !GameClient()->m_HudEditor.IsActive())
+		return;
 	HudLayout::MapScreenWithMenuSlide(Graphics(), Width, Height, Width * 0.5f, 0.0f);
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 

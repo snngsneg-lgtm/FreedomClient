@@ -18,6 +18,10 @@ enum
 	// Ported from MeowClient
 	TC_INPUT_MODE_NEXT,
 	TC_INPUT_MODE_SNOW,
+	// Freedom: the fast input of TClient 10.8.2
+	TC_INPUT_MODE_OLD_FAST,
+	// Freedom: our own one, CFreedomInput
+	TC_INPUT_MODE_FREEDOM,
 };
 
 namespace TClientInputs

@@ -3,6 +3,7 @@
 
 #include <base/color.h>
 
+#include <engine/client/enums.h>
 #include <engine/shared/protocol.h>
 
 #include <game/client/component.h>
@@ -12,7 +13,7 @@
 #include <string>
 #include <vector>
 
-// Freedom: run statistics (fc_run_stats); in a team for everyone of it, in team 0 only for you. A run starts when the race
+// Freedom: run statistics (fc_run_stats), only on Gores servers; in a team for everyone of it, in team 0 only for you. A run starts when the race
 // starts (crossing the start line) and ends with the reset (kill), the finish or leaving.
 // The counting follows the method of the Impact system of AMF Client (an own implementation of it):
 // - save: a teammate held a frozen player with his hook and the hook moved him, or his hammer unfroze him (the
@@ -23,6 +24,7 @@
 //   between them (neither of them on freeze, on opposite sides of it, or a diagonal freeze pinch);
 // - fall: a freeze that did not end by itself: stuck in freeze (the freeze got refreshed), killed while
 //   frozen, or saved by a teammate.
+// Looking around (/spec, /pause) does not end a run, and switching to the dummy only holds it.
 // The current run is shown on the HUD (a HUD editor module), finished runs are kept in
 // freedom_runs.txt for the run history, and your own totals give your title.
 class CRunStats : public CComponent
@@ -72,11 +74,27 @@ public:
 	void RenderPreview() { Render(true); }
 
 private:
+	bool m_OnGores = false; // looked at with every snapshot
+	bool IsGoresServer() const;
 	bool m_Running = false;
 	SRun m_Current;
 	int m_RunStartTick = -1;
 	int m_LastRaceTick = -1;
 	int m_Team = 0;
+	int m_Conn = 0; // the connection (you or your dummy) that is looked at
+	int m_LastTick = 0; // the last snapshot
+	std::string m_OwnName;
+	// the run of the connection you switched away from: goes on when you come back in the same race
+	struct SHeldRun
+	{
+		bool m_Valid = false;
+		SRun m_Run;
+		std::string m_OwnName;
+		int m_StartTick = -1;
+		int m_Team = 0;
+	};
+	SHeldRun m_aHeldRuns[NUM_DUMMIES];
+	int m_aKillTick[MAX_CLIENTS]; // when somebody was killed, -1000 never
 	int m_RunSerial = 0; // counts the runs: a save is taken back only in the run it was counted in
 	int m_aPlayerIndex[MAX_CLIENTS]; // client id -> index in m_Current.m_vPlayers, -1 none
 
@@ -128,6 +146,10 @@ private:
 
 	void StartRun(int Tick);
 	void EndRun(bool Finished);
+	void HoldRun();
+	void CommitRun(const SRun &Run, const std::string &OwnName);
+	void CommitHeldRun(int Conn);
+	int RunDurationMs() const;
 	SPlayer *Player(int ClientId);
 	void ResetTracking();
 	void LoadHistory();

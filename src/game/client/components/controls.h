@@ -62,7 +62,30 @@ public:
 	// Movement direction of a tee from the held keys, with Snap Tap applied (bestclient)
 	int MovementDirection(int Dummy, bool UpdateSnapTapState) const;
 
+	// bestclient: input debounce (Eternal Gores servers only)
+	void InputDebounce(int Dummy, int Input);
+	bool IsInputDebounceAllowed() const;
+	struct CInputDebounceState
+	{
+		int m_Direction = 0;
+		int m_Jump = 0;
+		int m_Hook = 0;
+	};
+	CInputDebounceState m_aInputDebounce[NUM_DUMMIES];
+	// bestclient
+
 private:
+	// bestclient
+	enum
+	{
+		INPUT_LEFT,
+		INPUT_RIGHT,
+		INPUT_JUMP,
+		INPUT_HOOK,
+	};
+	void ApplyInputDebounce(int Dummy, CNetObj_PlayerInput &Input) const;
+	// bestclient
+
 	static void ConKeyInputState(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputSet(IConsole::IResult *pResult, void *pUserData);

@@ -5,6 +5,8 @@
 #include <base/math.h>
 #include <engine/shared/config.h>
 
+#include <game/client/components/freedomclient/freedom_input.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -48,6 +50,8 @@ float TClientInputs::EffectiveOffsetTicks()
 	case TC_INPUT_MODE_MEOW: return g_Config.m_TcMeowInputAmount / 100.0f;
 	case TC_INPUT_MODE_NEXT: return g_Config.m_TcNextInputAmount / 100.0f;
 	case TC_INPUT_MODE_SNOW: return g_Config.m_TcSnowInputAmount / 100.0f;
+	case TC_INPUT_MODE_OLD_FAST: return g_Config.m_TcOldFastInputAmount / 20.0f;
+	case TC_INPUT_MODE_FREEDOM: return CFreedomInput::Amount();
 	default: return 0.0f;
 	}
 }
@@ -125,6 +129,8 @@ bool TClientInputs::AnyOthers()
 	case TC_INPUT_MODE_MEOW: return g_Config.m_TcMeowInputOthers != 0;
 	case TC_INPUT_MODE_NEXT: return g_Config.m_TcNextInputOthers != 0;
 	case TC_INPUT_MODE_SNOW: return g_Config.m_TcSnowInputOthers != 0;
+	case TC_INPUT_MODE_OLD_FAST: return g_Config.m_TcOldFastInputOthers != 0;
+	case TC_INPUT_MODE_FREEDOM: return g_Config.m_FcFreedomInputOthers != 0;
 	default: return false;
 	}
 }

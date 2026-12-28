@@ -747,6 +747,12 @@ void CPlayers::RenderPlayer(
 		PredictLocalWeapons = true;
 		AttackTime = (Client()->PredIntraGameTick(g_Config.m_ClDummy) + (Client()->PredGameTick(g_Config.m_ClDummy) - 1 - Player.m_AttackTick)) / (float)Client()->GameTickSpeed();
 		LastAttackTime = (s_LastPredIntraTick + (Client()->PredGameTick(g_Config.m_ClDummy) - 1 - Player.m_AttackTick)) / (float)Client()->GameTickSpeed();
+		// Freedom: with our input mode the weapon swings in the frame of the click
+		if(const float AttackAhead = GameClient()->IsFreedomInputActive() ? GameClient()->m_FreedomInput.AttackAhead(ClientId) : 0.0f; AttackAhead > 0.0f)
+		{
+			AttackTime = std::max(AttackTime + AttackAhead / (float)Client()->GameTickSpeed(), 0.0f);
+			LastAttackTime = std::max(LastAttackTime + AttackAhead / (float)Client()->GameTickSpeed(), 0.0f);
+		}
 	}
 	float AttackTicksPassed = AttackTime * (float)Client()->GameTickSpeed();
 
@@ -1185,6 +1191,9 @@ void CPlayers::RenderPlayer(
 	}
 
 	if(ClientId < 0)
+		return;
+
+	if(g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideEmotes) // Freedom
 		return;
 
 	int QuadOffsetToEmoticon = NUM_WEAPONS * 2 + 2 + 2;

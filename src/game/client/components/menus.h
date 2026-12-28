@@ -32,6 +32,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -84,9 +85,10 @@ public:
 
 		char m_aName[50];
 
-		// Freedom: ids of the favorite star and the rename pencil on the asset tile
+		// Freedom: ids of the favorite star, the rename pencil and the folder (own tabs) on the asset tile
 		char m_FavoriteButtonId = 0;
 		char m_RenameButtonId = 0;
+		char m_TabsButtonId = 0;
 
 		bool operator<(const SCustomItem &Other) const { return str_comp(m_aName, Other.m_aName) < 0; }
 	};
@@ -170,6 +172,8 @@ public:
 	const char *AssetDisplayName(const char *pFolder, const char *pName) const;
 	void SetAssetFavorite(const char *pFolder, const char *pName, bool Favorite);
 	void SetAssetDisplayName(const char *pFolder, const char *pName, const char *pDisplayName);
+	// Whether the asset belongs to the tab that is open in its category (all, favorites or an own one)
+	bool AssetInCurrentTab(const char *pFolder, const char *pName) const;
 
 protected:
 	struct SAssetMeta
@@ -190,6 +194,62 @@ protected:
 	CLineInputBuffered<64> m_AssetRenameInput;
 	bool m_AssetRenameStarting = false; // started this frame, the field shows up next frame
 	bool m_AssetRenameActivated = false; // the field had the keyboard focus (losing it saves)
+
+	// Freedom: tabs inside of every asset category: all, the favorites and own ones. An own tab is only a
+	// list of names, the files stay where they are and an asset can be in several tabs.
+	enum
+	{
+		ASSET_TAB_ALL = 0,
+		ASSET_TAB_FAVORITES,
+		NUM_FIXED_ASSET_TABS,
+		MAX_OWN_ASSET_TABS = 20,
+	};
+	struct SAssetTab
+	{
+		std::string m_Name;
+		std::set<std::string> m_Assets;
+		CButtonContainer m_Button;
+		CButtonContainer m_PopupButton;
+	};
+	struct SAssetTabs
+	{
+		std::vector<std::unique_ptr<SAssetTab>> m_vpOwn;
+		int m_Current = ASSET_TAB_ALL;
+	};
+	std::map<std::string, SAssetTabs> m_AssetTabs; // key: asset folder
+	SAssetTab *FindAssetTab(const char *pFolder, const char *pTab);
+	SAssetTab *AddAssetTab(const char *pFolder, const char *pTab);
+	SAssetTab *AddNewAssetTab(const char *pFolder);
+	void DeleteAssetTab(const char *pFolder, const SAssetTab *pTab);
+	static void ConAssetTab(IConsole::IResult *pResult, void *pUserData);
+	static void ConAssetTabAdd(IConsole::IResult *pResult, void *pUserData);
+	void RenderAssetTabs(CUIRect &MainView, const char *pFolder);
+	// the name of a tab is edited in place, like the name of an asset
+	void StartAssetTabRename(const char *pFolder, SAssetTab *pTab);
+	void FinishAssetTabRename(bool Save);
+	char m_aAssetTabRenameFolder[16] = "";
+	SAssetTab *m_pAssetTabRename = nullptr;
+	CLineInputBuffered<64> m_AssetTabRenameInput;
+	bool m_AssetTabRenameStarting = false;
+	bool m_AssetTabRenameActivated = false;
+	struct SAssetTabsPopup : public SPopupMenuId
+	{
+		CMenus *m_pMenus = nullptr;
+		char m_aFolder[16] = "";
+		char m_aAsset[50] = "";
+		SAssetTab *m_pTab = nullptr;
+		bool m_ConfirmDelete = false;
+		CButtonContainer m_FavoriteButton;
+		CButtonContainer m_NewButton;
+		CButtonContainer m_RenameButton;
+		CButtonContainer m_DeleteButton;
+	};
+	SAssetTabsPopup m_AssetTabsPopup; // the tabs of an asset
+	SAssetTabsPopup m_AssetTabPopup; // the menu of a tab
+	void OpenAssetTabsPopup(const char *pFolder, const char *pName);
+	void OpenAssetTabPopup(const char *pFolder, SAssetTab *pTab);
+	static CUi::EPopupMenuFunctionResult PopupAssetTabs(void *pContext, CUIRect View, bool Active);
+	static CUi::EPopupMenuFunctionResult PopupAssetTab(void *pContext, CUIRect View, bool Active);
 
 	int m_MenuPage;
 	int m_GamePage;

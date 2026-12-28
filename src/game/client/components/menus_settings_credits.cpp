@@ -276,8 +276,10 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 
 	if(g_Config.m_TcFastInput)
 	{
-		static constexpr std::array<int, 10> s_aInputModes = {
+		static constexpr std::array<int, 12> s_aInputModes = {
+			TC_INPUT_MODE_FREEDOM,
 			TC_INPUT_MODE_FAST,
+			TC_INPUT_MODE_OLD_FAST,
 			TC_INPUT_MODE_BEST,
 			TC_INPUT_MODE_SAIKO,
 			TC_INPUT_MODE_SAIKO_PLUS,
@@ -287,8 +289,10 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 			TC_INPUT_MODE_CLOUD,
 			TC_INPUT_MODE_NEXT,
 			TC_INPUT_MODE_SNOW};
-		std::array<const char *, 10> aInputModeNames = {
+		std::array<const char *, 12> aInputModeNames = {
+			"Freedom",
 			"Fast",
+			"Old Fast",
 			"Best",
 			"Saiko",
 			"Saiko+",
@@ -337,6 +341,10 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 
 		switch(g_Config.m_TcFastInputMode)
 		{
+		case TC_INPUT_MODE_FREEDOM:
+			DoTickAmountSlider(&g_Config.m_FcFreedomInputTicks, FreedomText("Смещение предсказания", "Prediction offset"), 500, 100);
+			DoInputCheckbox(&g_Config.m_FcFreedomInputOthers, FreedomText("Применять Freedom к другим игрокам", "Apply Freedom to other players"));
+			break;
 		case TC_INPUT_MODE_FAST:
 			MainView.HSplitTop(MarginSmall, nullptr, &MainView);
 			MainView.HSplitTop(LineSize, &Row, &MainView);
@@ -344,6 +352,14 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 			DoSliderWithScaledValue(&g_Config.m_TcFastInputAmount, &g_Config.m_TcFastInputAmount, &Button, FreedomText("Смещение предсказания", "Prediction offset"), 1, 40, 1, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE, "мс");
 			s_ScrollRegion.AddRect(Button);
 			DoInputCheckbox(&g_Config.m_TcFastInputOthers, FreedomText("Применять Fast Input к другим игрокам", "Apply Fast Input to other players"));
+			break;
+		case TC_INPUT_MODE_OLD_FAST:
+			MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+			MainView.HSplitTop(LineSize, &Row, &MainView);
+			Button = Row;
+			DoSliderWithScaledValue(&g_Config.m_TcOldFastInputAmount, &g_Config.m_TcOldFastInputAmount, &Button, FreedomText("Смещение предсказания", "Prediction offset"), 1, 50, 1, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE, "мс");
+			s_ScrollRegion.AddRect(Button);
+			DoInputCheckbox(&g_Config.m_TcOldFastInputOthers, FreedomText("Применять Old Fast к другим игрокам", "Apply Old Fast to other players"));
 			break;
 		case TC_INPUT_MODE_BEST:
 			DoTickAmountSlider(&g_Config.m_TcBestInputAmount, FreedomText("Смещение предсказания", "Prediction offset"), 1000, 100);
@@ -437,6 +453,10 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 	MainView.HSplitTop(LineSize, &Row, &MainView);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClSubTickAiming, FreedomText("Прицеливание Sub-Tick", "Sub-Tick aiming"), &g_Config.m_ClSubTickAiming, &Row, LineSize);
 	s_ScrollRegion.AddRect(Row);
+	MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+	MainView.HSplitTop(LineSize, &Row, &MainView);
+	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcInputDebounce, FreedomText("Инпут дебаунс", "Input Debounce"), &g_Config.m_BcInputDebounce, &Row, LineSize);
+	s_ScrollRegion.AddRect(Row);
 	if(g_Config.m_TcFastInput && g_Config.m_TcFastInputMode == TC_INPUT_MODE_FAST && !g_Config.m_ClSubTickAiming)
 	{
 		MainView.HSplitTop(LineSize, &Row, &MainView);
@@ -462,6 +482,30 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 		Card.h = std::max(MainView.y - StartY, LineSize);
 		s_LeftSectionCards.push_back(Card);
 	};
+
+	// Focus mode: hides what distracts
+	LeftSection(FreedomText("Фокус-режим", "Focus Mode"), [&]() {
+		const auto DoFocusCheckbox = [&](int *pValue, const char *pLabel) {
+			MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+			MainView.HSplitTop(LineSize, &Row, &MainView);
+			DoButton_CheckBoxAutoVMarginAndSet(pValue, pLabel, pValue, &Row, LineSize);
+			s_ScrollRegion.AddRect(Row);
+		};
+		DoFocusCheckbox(&g_Config.m_ClFocusMode, FreedomText("Включить", "Enable"));
+		if(g_Config.m_ClFocusMode)
+		{
+			DoFocusCheckbox(&g_Config.m_ClFocusModeHideHud, FreedomText("Скрывать HUD", "Hide the HUD"));
+			DoFocusCheckbox(&g_Config.m_ClFocusModeHideNames, FreedomText("Скрывать ники", "Hide names"));
+			DoFocusCheckbox(&g_Config.m_ClFocusModeHideChat, FreedomText("Скрывать чат", "Hide the chat"));
+			DoFocusCheckbox(&g_Config.m_ClFocusModeHideEmotes, FreedomText("Скрывать эмоции", "Hide emoticons"));
+		}
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+		CUIRect KeyRow = MainView;
+		static CButtonContainer s_FocusReader, s_FocusClear;
+		DoLine_KeyReader(MainView, s_FocusReader, s_FocusClear, FreedomText("Клавиша", "Key"), "toggle p_focus_mode 0 1");
+		KeyRow.h = MainView.y - KeyRow.y;
+		s_ScrollRegion.AddRect(KeyRow);
+	});
 
 	// Hammer radius
 	LeftSection(FreedomText("Радиус хаммера", "Hammer Radius"), [&]() {
@@ -750,15 +794,32 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		EndFreedomSection(s_LeftColumn, Left, StartY);
 	}
 
+	// Eye comfort: a warm filter like the eye comfort of phones
+	{
+		const float StartY = Left.y;
+		Left.HSplitTop(28.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, FreedomText("Комфорт для глаз", "Eye Comfort"), 20.0f, TEXTALIGN_ML);
+		Left.HSplitTop(LineSize, &Row, &Left);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcEyeComfort, FreedomText("Включить", "Enable"), &g_Config.m_FcEyeComfort, &Row, LineSize);
+		if(g_Config.m_FcEyeComfort)
+		{
+			Left.HSplitTop(LineSize, &Row, &Left);
+			Ui()->DoScrollbarOption(&g_Config.m_FcEyeComfortStrength, &g_Config.m_FcEyeComfortStrength, &Row, FreedomText("Сила", "Strength"), 0, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
+		}
+		Left.HSplitTop(18.0f, &Label, &Left);
+		Ui()->DoLabel(&Label, FreedomText("Тёплый фильтр: меньше синего света, глаза меньше устают", "A warm filter: less blue light, the eyes get less tired"), 11.0f, TEXTALIGN_ML);
+		EndFreedomSection(s_LeftColumn, Left, StartY);
+	}
+
 	// Tile rounding: freeze and teleporters
 	{
 		const float StartY = Left.y;
 		Left.HSplitTop(28.0f, &Label, &Left);
 		Ui()->DoLabel(&Label, FreedomText("Закругление тайлов", "Tile Rounding"), 20.0f, TEXTALIGN_ML);
 		Left.HSplitTop(24.0f, &Row, &Left);
-		Ui()->DoScrollbarOption(&g_Config.m_FcFreezeRounding, &g_Config.m_FcFreezeRounding, &Row, FreedomText("Фриз", "Freeze"), 0, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
+		Ui()->DoScrollbarOption(&g_Config.m_FcFreezeRounding, &g_Config.m_FcFreezeRounding, &Row, FreedomText("Фриз", "Freeze"), 0, 150, &CUi::ms_LinearScrollbarScale, 0, "%");
 		Left.HSplitTop(24.0f, &Row, &Left);
-		Ui()->DoScrollbarOption(&g_Config.m_FcTeleRounding, &g_Config.m_FcTeleRounding, &Row, FreedomText("Телепорты", "Teleporters"), 0, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
+		Ui()->DoScrollbarOption(&g_Config.m_FcTeleRounding, &g_Config.m_FcTeleRounding, &Row, FreedomText("Телепорты", "Teleporters"), 0, 150, &CUi::ms_LinearScrollbarScale, 0, "%");
 		EndFreedomSection(s_LeftColumn, Left, StartY);
 	}
 
@@ -1817,6 +1878,12 @@ void CMenus::RenderFreedomMusicPlayerSettings(CUIRect &View, float LineSize)
 	// no media session on Android: visualizer, colors and lyrics have nothing to show
 	return;
 #endif
+
+	// Freedom: keys to skip tracks
+	View.HSplitTop(5.0f, nullptr, &View);
+	static CButtonContainer s_MusicNextReader, s_MusicNextClear, s_MusicPrevReader, s_MusicPrevClear;
+	DoLine_KeyReader(View, s_MusicNextReader, s_MusicNextClear, FreedomText("Следующий трек", "Next track"), "fc_music_next");
+	DoLine_KeyReader(View, s_MusicPrevReader, s_MusicPrevClear, FreedomText("Предыдущий трек", "Previous track"), "fc_music_prev");
 
 	static CUi::SDropDownState s_VisualizerModeState, s_ColorModeState;
 	static CScrollRegion s_VisualizerModeScrollRegion, s_ColorModeScrollRegion;
