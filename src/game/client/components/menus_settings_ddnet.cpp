@@ -33,6 +33,13 @@ void CMenus::RenderSettingsDDNet(CUIRect MainView)
 	MainView.HSplitBottom(5.0f, &MainView, nullptr);
 #endif
 
+	// Freedom: more settings than fit into the window
+	static CScrollRegion s_PageScrollRegion;
+	CScrollRegionParams PageScrollParams;
+	PageScrollParams.m_ScrollUnit = 60.0f;
+	s_PageScrollRegion.Begin(&MainView, &PageScrollParams);
+	const float PageX = MainView.x, PageY = MainView.y, PageW = MainView.w;
+
 	// demo
 	CUIRect Demo;
 	MainView.HSplitTop(110.0f, &Demo, &MainView);
@@ -267,6 +274,8 @@ void CMenus::RenderSettingsDDNet(CUIRect MainView)
 	if(DoButton_CheckBox(&g_Config.m_ClBackgroundShowTilesLayers, Localize("Show tiles layers from BG map"), g_Config.m_ClBackgroundShowTilesLayers, &Button))
 		g_Config.m_ClBackgroundShowTilesLayers ^= 1;
 
+	RenderMapBackdropSettings(Background); // Freedom
+
 	// miscellaneous
 	Miscellaneous.HSplitTop(30.0f, &Label, &Miscellaneous);
 	Miscellaneous.HSplitTop(5.0f, nullptr, &Miscellaneous);
@@ -298,6 +307,11 @@ void CMenus::RenderSettingsDDNet(CUIRect MainView)
 		Client()->ShellUnregister();
 	}
 #endif
+
+	// Freedom: the page scrolls once it is higher than the window
+	const float PageBottom = std::max(Background.y, Miscellaneous.y) + 10.0f;
+	s_PageScrollRegion.AddRect({PageX, PageY, PageW, PageBottom - PageY});
+	s_PageScrollRegion.End();
 
 	// Updater
 #if defined(CONF_AUTOUPDATE)
@@ -340,6 +354,184 @@ void CMenus::RenderSettingsDDNet(CUIRect MainView)
 		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 #endif
+}
+
+// Freedom: an own background of the maps (gradient, picture)
+void CMenus::RenderMapBackdropSettings(CUIRect &View)
+{
+	const bool Russian = str_find_nocase(g_Config.m_ClLanguagefile, "russian") != nullptr;
+	const auto Text = [&](const char *pRussian, const char *pEnglish) { return Russian ? pRussian : pEnglish; };
+	CMapBackdrop &Backdrop = GameClient()->m_MapBackdrop;
+	constexpr float LineSize = 20.0f;
+	CUIRect Label, Row, Button;
+
+	const auto Choice = [&](CButtonContainer *pButtons, const char *const *ppNames, int Num, int *pOption) {
+		View.HSplitTop(LineSize + 2.0f, &Row, &View);
+		const float ButtonW = (Row.w - (Num - 1) * 4.0f) / Num;
+		for(int i = 0; i < Num; ++i)
+		{
+			Row.VSplitLeft(ButtonW, &Button, &Row);
+			Row.VSplitLeft(4.0f, nullptr, &Row);
+			if(DoButton_Menu(&pButtons[i], ppNames[i], *pOption == i, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+				*pOption = i;
+		}
+		View.HSplitTop(4.0f, nullptr, &View);
+	};
+	const auto Slider = [&](int *pOption, const char *pLabel, int Min, int Max, const char *pSuffix) {
+		View.HSplitTop(LineSize, &Row, &View);
+		Ui()->DoScrollbarOption(pOption, pOption, &Row, pLabel, Min, Max, &CUi::ms_LinearScrollbarScale, 0, pSuffix);
+	};
+
+	View.HSplitTop(12.0f, nullptr, &View);
+	View.HSplitTop(26.0f, &Label, &View);
+	Ui()->DoLabel(&Label, Text("Свой фон карт", "Own map background"), 16.0f, TEXTALIGN_ML);
+	static CButtonContainer s_aModeButtons[3];
+	const char *apModes[3] = {Text("Обычный", "Usual"), Text("Градиент", "Gradient"), Text("Картинка", "Picture")};
+	Choice(s_aModeButtons, apModes, 3, &g_Config.m_FcBgMode);
+
+	if(g_Config.m_FcBgMode != CMapBackdrop::MODE_OFF)
+	{
+		CUIRect Preview;
+		View.HSplitTop(90.0f, &Preview, &View);
+		View.HSplitTop(5.0f, nullptr, &View);
+		const float PreviewW = std::min(Preview.w, Preview.h * Graphics()->ScreenAspect());
+		Preview.x += (Preview.w - PreviewW) / 2.0f;
+		Preview.w = PreviewW;
+		Ui()->ClipEnable(&Preview);
+		Backdrop.RenderPreview(Preview.x, Preview.y, Preview.w, Preview.h);
+		Ui()->ClipDisable();
+	}
+	if(g_Config.m_FcBgMode == CMapBackdrop::MODE_GRADIENT)
+	{
+		// ready-made colors: these are for five, fewer are picked evenly from them
+		static const ColorRGBA s_aaPresets[][CMapBackdrop::MAX_COLORS] = {
+			{ColorRGBA(0.04f, 0.07f, 0.16f), ColorRGBA(0.06f, 0.15f, 0.27f), ColorRGBA(0.10f, 0.25f, 0.38f), ColorRGBA(0.15f, 0.37f, 0.47f), ColorRGBA(0.27f, 0.52f, 0.56f)},
+			{ColorRGBA(0.16f, 0.09f, 0.30f), ColorRGBA(0.45f, 0.16f, 0.45f), ColorRGBA(0.83f, 0.29f, 0.42f), ColorRGBA(0.98f, 0.53f, 0.35f), ColorRGBA(1.0f, 0.82f, 0.47f)},
+			{ColorRGBA(0.04f, 0.16f, 0.36f), ColorRGBA(0.06f, 0.36f, 0.56f), ColorRGBA(0.13f, 0.58f, 0.69f), ColorRGBA(0.36f, 0.79f, 0.82f), ColorRGBA(0.75f, 0.94f, 0.90f)},
+			{ColorRGBA(0.10f, 0.06f, 0.24f), ColorRGBA(0.38f, 0.22f, 0.66f), ColorRGBA(0.25f, 0.45f, 0.80f), ColorRGBA(0.0f, 0.72f, 0.68f), ColorRGBA(0.45f, 0.93f, 0.58f)},
+			{ColorRGBA(1.0f, 0.60f, 0.75f), ColorRGBA(0.95f, 0.70f, 0.92f), ColorRGBA(0.76f, 0.70f, 1.0f), ColorRGBA(0.60f, 0.78f, 1.0f), ColorRGBA(0.65f, 0.95f, 0.95f)},
+			{ColorRGBA(0.03f, 0.03f, 0.04f), ColorRGBA(0.08f, 0.08f, 0.10f), ColorRGBA(0.14f, 0.14f, 0.16f), ColorRGBA(0.21f, 0.21f, 0.24f), ColorRGBA(0.30f, 0.30f, 0.33f)}};
+		const int NumColors = std::clamp(g_Config.m_FcBgColors, CMapBackdrop::MIN_COLORS, CMapBackdrop::MAX_COLORS);
+		const auto PresetColor = [&](size_t Preset, int Index) { return s_aaPresets[Preset][round_to_int(Index * (CMapBackdrop::MAX_COLORS - 1) / (float)(NumColors - 1))]; };
+		Slider(&g_Config.m_FcBgColors, Text("Цветов", "Colors"), CMapBackdrop::MIN_COLORS, CMapBackdrop::MAX_COLORS, "");
+		View.HSplitTop(4.0f, nullptr, &View);
+		static CButtonContainer s_aPresetButtons[std::size(s_aaPresets)];
+		View.HSplitTop(18.0f, &Row, &View);
+		View.HSplitTop(4.0f, nullptr, &View);
+		const float PresetW = (Row.w - (std::size(s_aaPresets) - 1) * 4.0f) / std::size(s_aaPresets);
+		for(size_t i = 0; i < std::size(s_aaPresets); ++i)
+		{
+			Row.VSplitLeft(PresetW, &Button, &Row);
+			Row.VSplitLeft(4.0f, nullptr, &Row);
+			if(Ui()->HotItem() == &s_aPresetButtons[i])
+				Button.Margin(-1.0f, &Button);
+			CUIRect Rest = Button;
+			for(int Part = 0; Part < NumColors - 1; ++Part)
+			{
+				CUIRect PartRect;
+				Rest.VSplitLeft(Button.w / (NumColors - 1), &PartRect, &Rest);
+				const int Corners = (Part == 0 ? IGraphics::CORNER_L : 0) | (Part == NumColors - 2 ? IGraphics::CORNER_R : 0);
+				const ColorRGBA From = PresetColor(i, Part), To = PresetColor(i, Part + 1);
+				PartRect.Draw4(From, To, From, To, Corners, 4.0f);
+			}
+			if(Ui()->DoButtonLogic(&s_aPresetButtons[i], 0, &Button, BUTTONFLAG_LEFT))
+			{
+				for(int Color = 0; Color < NumColors; ++Color)
+					*CMapBackdrop::ColorConfig(Color) = color_cast<ColorHSLA>(PresetColor(i, Color)).Pack(false);
+			}
+		}
+		static CButtonContainer s_aResetColors[CMapBackdrop::MAX_COLORS];
+		static const unsigned s_aDefaultColors[CMapBackdrop::MAX_COLORS] = {DefaultConfig::FcBgColor1, DefaultConfig::FcBgColor2, DefaultConfig::FcBgColor3, DefaultConfig::FcBgColor4, DefaultConfig::FcBgColor5};
+		for(int i = 0; i < NumColors; ++i)
+		{
+			char aColor[32];
+			str_format(aColor, sizeof(aColor), "%s %d", Text("Цвет", "Color"), i + 1);
+			DoLine_ColorPicker(&s_aResetColors[i], 25.0f, 13.0f, 5.0f, &View, aColor, CMapBackdrop::ColorConfig(i), color_cast<ColorRGBA>(ColorHSLA(s_aDefaultColors[i])), false);
+		}
+		static CButtonContainer s_aShapeButtons[2];
+		const char *apShapes[2] = {Text("Линейный", "Straight"), Text("Круговой", "Round")};
+		Choice(s_aShapeButtons, apShapes, 2, &g_Config.m_FcBgShape);
+		if(g_Config.m_FcBgShape == CMapBackdrop::SHAPE_LINEAR)
+			Slider(&g_Config.m_FcBgAngle, Text("Угол", "Angle"), 0, 359, "°");
+		Slider(&g_Config.m_FcBgSpeed, Text("Скорость движения", "Speed of the movement"), 0, 100, "%");
+	}
+	else if(g_Config.m_FcBgMode == CMapBackdrop::MODE_PICTURE)
+	{
+		CUIRect FolderButton, ReloadButton;
+		View.HSplitTop(LineSize + 2.0f, &Row, &View);
+		View.HSplitTop(4.0f, nullptr, &View);
+		Row.VSplitRight(28.0f, &Row, &FolderButton);
+		Row.VSplitRight(4.0f, &Row, nullptr);
+		Row.VSplitRight(28.0f, &Row, &ReloadButton);
+		Row.VSplitRight(4.0f, &Row, nullptr);
+		const std::vector<std::string> &vPictures = Backdrop.Pictures();
+		if(vPictures.empty())
+			Ui()->DoLabel(&Row, Text("Положи картинки в папку", "Put pictures into the folder"), 13.0f, TEXTALIGN_ML);
+		else
+		{
+			static std::vector<const char *> s_vpNames;
+			s_vpNames.clear();
+			int Selected = -1;
+			for(const std::string &Picture : vPictures)
+			{
+				if(str_comp(Picture.c_str(), g_Config.m_FcBgPicture) == 0)
+					Selected = (int)s_vpNames.size();
+				s_vpNames.push_back(Picture.c_str());
+			}
+			// nothing chosen yet: the first one
+			if(Selected < 0)
+			{
+				Selected = 0;
+				str_copy(g_Config.m_FcBgPicture, vPictures[0].c_str());
+			}
+			static CUi::SDropDownState s_PictureState;
+			static CScrollRegion s_PictureScrollRegion;
+			s_PictureState.m_SelectionPopupContext.m_pScrollRegion = &s_PictureScrollRegion;
+			const int NewSelected = Ui()->DoDropDown(&Row, Selected, s_vpNames.data(), s_vpNames.size(), s_PictureState);
+			if(NewSelected >= 0 && NewSelected < (int)vPictures.size() && NewSelected != Selected)
+				str_copy(g_Config.m_FcBgPicture, vPictures[NewSelected].c_str());
+		}
+		static CButtonContainer s_FolderButton, s_ReloadButton;
+		if(Ui()->DoButton_FontIcon(&s_ReloadButton, FontIcon::ARROW_ROTATE_RIGHT, 0, &ReloadButton, BUTTONFLAG_LEFT))
+		{
+			Backdrop.UpdatePictures();
+			Backdrop.ReloadPicture();
+		}
+		if(Ui()->DoButton_FontIcon(&s_FolderButton, FontIcon::FOLDER, 0, &FolderButton, BUTTONFLAG_LEFT))
+		{
+			Storage()->CreateFolder(CMapBackdrop::FOLDER, IStorage::TYPE_SAVE);
+			char aPath[IO_MAX_PATH_LENGTH];
+			Storage()->GetCompletePath(IStorage::TYPE_SAVE, CMapBackdrop::FOLDER, aPath, sizeof(aPath));
+			Client()->ViewFile(aPath);
+		}
+		if(Backdrop.PictureFailed())
+		{
+			View.HSplitTop(LineSize, &Label, &View);
+			Ui()->DoLabel(&Label, Text("Не получилось открыть картинку", "Could not open the picture"), 12.0f, TEXTALIGN_ML);
+		}
+		// the same choice as for the wallpaper of Windows
+		const char *apFits[CMapBackdrop::NUM_FITS] = {Text("Заполнение", "Fill"), Text("По размеру", "Fit"), Text("Растянуть", "Stretch"), Text("Замостить", "Tile"), Text("По центру", "Center"), Text("Расширение", "Span")};
+		View.HSplitTop(LineSize + 2.0f, &Row, &View);
+		View.HSplitTop(4.0f, nullptr, &View);
+		Row.VSplitMid(&Label, &Row);
+		Ui()->DoLabel(&Label, Text("Положение", "Position"), 13.0f, TEXTALIGN_ML);
+		static CUi::SDropDownState s_FitState;
+		static CScrollRegion s_FitScrollRegion;
+		s_FitState.m_SelectionPopupContext.m_pScrollRegion = &s_FitScrollRegion;
+		g_Config.m_FcBgFit = std::clamp(Ui()->DoDropDown(&Row, g_Config.m_FcBgFit, apFits, CMapBackdrop::NUM_FITS, s_FitState), 0, CMapBackdrop::NUM_FITS - 1);
+		if(g_Config.m_FcBgFit != CMapBackdrop::FIT_SPAN) // there it is part of the map
+		{
+			Slider(&g_Config.m_FcBgZoom, Text("Рост при отдалении", "Grows when zooming out"), -100, 100, "%");
+			Slider(&g_Config.m_FcBgParallax, Text("Движение за камерой", "Moves with the camera"), 0, 100, "%");
+		}
+		Slider(&g_Config.m_FcBgDim, Text("Затемнение", "Darkening"), 0, 90, "%");
+	}
+	if(g_Config.m_FcBgMode != CMapBackdrop::MODE_OFF)
+	{
+		View.HSplitTop(LineSize, &Row, &View);
+		if(DoButton_CheckBox(&g_Config.m_FcBgHideMap, Text("Убрать фон самой карты", "Hide the background of the map"), g_Config.m_FcBgHideMap, &Row))
+			g_Config.m_FcBgHideMap ^= 1;
+	}
 }
 
 CUi::EPopupMenuFunctionResult CMenus::PopupMapPicker(void *pContext, CUIRect View, bool Active)

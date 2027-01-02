@@ -2330,7 +2330,13 @@ void CHud::OnRender()
 		const float Target = GameClient()->m_Menus.IsActive() ? 0.0f : 1.0f;
 		const float Step = std::clamp(Client()->RenderFrameTime(), 0.0f, 0.1f) / 0.2f;
 		const float Fade = HudLayout::MenuFade();
-		HudLayout::SetMenuFade(Target > Fade ? std::min(Fade + Step, 1.0f) : std::max(Fade - Step, 0.0f));
+		// stops at the target: a step back from there in every second frame made the sliding HUD parts shake
+		HudLayout::SetMenuFade(Target > Fade ? std::min(Fade + Step, Target) : std::max(Fade - Step, Target));
+#if defined(CONF_VIDEORECORDER)
+		// nothing slides around in a video that is being rendered
+		if(IVideo::Current())
+			HudLayout::SetMenuFade(1.0f);
+#endif
 	}
 
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)

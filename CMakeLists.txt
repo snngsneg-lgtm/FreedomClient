@@ -2726,6 +2726,10 @@ if(CLIENT)
     blocklist_driver.cpp
     blocklist_driver.h
     checksum.h
+    clip_nvenc.cpp
+    clip_nvenc.h
+    clip_recorder.cpp
+    clip_recorder.h
     client.cpp
     client.h
     demoedit.cpp
@@ -2871,8 +2875,22 @@ if(CLIENT)
     components/freedomclient/app_volume.h
     components/freedomclient/freedom_service.cpp
     components/freedomclient/freedom_service.h
+    components/freedomclient/clips.cpp
+    components/freedomclient/clips.h
     components/freedomclient/eye_comfort.cpp
     components/freedomclient/eye_comfort.h
+    components/freedomclient/frame_blur.cpp
+    components/freedomclient/frame_blur.h
+    components/freedomclient/map_backdrop.cpp
+    components/freedomclient/map_backdrop.h
+    components/freedomclient/menu_theme.cpp
+    components/freedomclient/menu_theme.h
+    components/freedomclient/picture_player.cpp
+    components/freedomclient/picture_player.h
+    components/freedomclient/picture_upscale.cpp
+    components/freedomclient/picture_upscale.h
+    components/freedomclient/picture_wic.cpp
+    components/freedomclient/picture_wic.h
     components/freedomclient/freedom_input.cpp
     components/freedomclient/freedom_input.h
     components/freedomclient/falling_fx.cpp

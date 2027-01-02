@@ -996,6 +996,9 @@ class CTextRender : public IEngineTextRender
 	unsigned m_RenderFlags;
 
 	ColorRGBA m_Color;
+	ColorRGBA m_Tint = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f); // Freedom
+	bool m_HasTint = false;
+	bool m_NoOutline = false;
 	ColorRGBA m_OutlineColor;
 	ColorRGBA m_SelectionColor;
 
@@ -1542,6 +1545,14 @@ public:
 		m_SelectionColor = Color;
 	}
 
+	void SetTint(ColorRGBA Color) override
+	{
+		m_Tint = Color;
+		m_HasTint = Color.r < 1.0f || Color.g < 1.0f || Color.b < 1.0f;
+		// dark text would only get fat and blurred by its dark outline
+		m_NoOutline = Color.r * 0.299f + Color.g * 0.587f + Color.b * 0.114f < 0.45f;
+	}
+
 	ColorRGBA GetTextColor() const override
 	{
 		return m_Color;
@@ -1956,6 +1967,9 @@ public:
 						}
 					}
 
+					if(m_HasTint && absolute(Color.r - Color.g) < 0.05f && absolute(Color.g - Color.b) < 0.05f) // Freedom
+						Color = ColorRGBA(Color.r * m_Tint.r, Color.g * m_Tint.g, Color.b * m_Tint.b, Color.a);
+
 					// don't add text that isn't drawn, the color overwrite is used for that
 					if(Color.a != 0.f && IsRendered)
 					{
@@ -2253,9 +2267,10 @@ public:
 		}
 	}
 
-	void RenderTextContainer(STextContainerIndex TextContainerIndex, const ColorRGBA &TextColor, const ColorRGBA &TextOutlineColor) override
+	void RenderTextContainer(STextContainerIndex TextContainerIndex, const ColorRGBA &TextColor, const ColorRGBA &OutlineColor) override
 	{
 		const STextContainer &TextContainer = GetTextContainer(TextContainerIndex);
+		const ColorRGBA TextOutlineColor = m_NoOutline ? OutlineColor.WithAlpha(0.0f) : OutlineColor; // Freedom
 
 		if(!TextContainer.m_StringInfo.m_vCharacterQuads.empty())
 		{

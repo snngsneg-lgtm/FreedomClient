@@ -14,7 +14,10 @@
 #include <engine/textrender.h>
 
 #include <game/client/components/bestclient/ui_theme/style.h>
+#include <game/client/components/freedomclient/menu_theme.h>
 #include <game/localization.h>
+
+#include <optional>
 
 void CUi::DoPopupMenu(const SPopupMenuId *pId, float X, float Y, float Width, float Height, void *pContext, FPopupMenuFunction pfnFunc, const SPopupMenuProperties &Props)
 {
@@ -421,6 +424,7 @@ static CUi::EPopupMenuFunctionResult PopupColorPickerNewStyle(CUi::SColorPickerP
 	CUi *pUI = pColorPicker->m_pUI;
 	pColorPicker->m_State = EEditState::NONE;
 
+	std::optional<MenuTheme::CPause> RealColors(std::in_place); // Freedom
 	CUIRect ColorsArea, HueArea, AlphaArea, BottomArea, HexRect, CopyRect, ResetRect;
 
 	const bool ShowAlpha = pColorPicker->m_Alpha;
@@ -563,6 +567,7 @@ static CUi::EPopupMenuFunctionResult PopupColorPickerNewStyle(CUi::SColorPickerP
 		}
 	}
 
+	RealColors.reset();
 	BottomArea.VSplitLeft(24.0f, &CopyRect, &BottomArea);
 	BottomArea.VSplitLeft(4.0f, nullptr, &BottomArea);
 	BottomArea.VSplitLeft(24.0f, &ResetRect, &BottomArea);

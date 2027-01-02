@@ -66,6 +66,7 @@ void CMapLayers::OnRender()
 	m_Params.m_FpsFogEnabled = GameClient()->m_Optimizer.FpsFogEnabled();
 	m_Params.m_FpsFogCullMapTiles = GameClient()->m_Optimizer.CullMapTiles();
 	GameClient()->m_Optimizer.FpsFogHalfExtents(m_Params.m_FpsFogHalfW, m_Params.m_FpsFogHalfH);
+	m_Params.m_HideScenery = m_Type == RENDERTYPE_BACKGROUND && GameClient()->m_MapBackdrop.HidesMapBackground(); // Freedom
 
 	m_MapRenderer.Render(m_Params);
 }

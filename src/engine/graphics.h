@@ -10,9 +10,11 @@
 #include <base/color.h>
 #include <base/vmath.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -256,6 +258,8 @@ public:
 		TEXLOAD_TO_3D_TEXTURE = 1 << 0,
 		TEXLOAD_TO_2D_ARRAY_TEXTURE = 1 << 1,
 		TEXLOAD_NO_2D_TEXTURE = 1 << 2,
+		TEXLOAD_KEEP_SIZE = 1 << 4, // Freedom: not resized to a power of two by old OpenGL if the hardware does not need it
+		TEXLOAD_FRAME_COPY = 1 << 3, // Freedom: a target for CopyFrameToTexture, always opaque
 	};
 
 	class CTextureHandle
@@ -341,6 +345,8 @@ public:
 	virtual void BlendNone() = 0;
 	virtual void BlendNormal() = 0;
 	virtual void BlendAdditive() = 0;
+	// Freedom: small rounded corners need fewer pieces (of the 16 per corner): use every one, second or fourth
+	static int RoundedCornerStep(float RadiusPixels) { return RadiusPixels <= 10.0f ? 4 : (RadiusPixels <= 40.0f ? 2 : 1); }
 	virtual void WrapNormal() = 0;
 	virtual void WrapClamp() = 0;
 
@@ -582,6 +588,24 @@ public:
 	virtual void InsertSignal(class CSemaphore *pSemaphore) = 0;
 	virtual bool IsIdle() const = 0;
 	virtual void WaitForIdle() = 0;
+
+	// Freedom: copies what is drawn so far in this frame into a texture made with TEXLOAD_FRAME_COPY in the size of the screen
+	virtual void CopyFrameToTexture(CTextureHandle Texture) = 0;
+	// Freedom: such a texture has its first row at the bottom of the picture (OpenGL)
+	virtual bool IsFrameCopyBottomUp() const = 0;
+	// Freedom: what is drawn so far in this frame, scaled to Width x Height, arrives at the sink a few frames later.
+	// The sink is called from the graphics thread and must live as long as the graphics.
+	class IFrameSink
+	{
+	public:
+		using CInUse = std::shared_ptr<std::atomic<bool>>;
+		virtual ~IFrameSink() = default;
+		// With pInUse the picture stays valid until the sink sets it to false, on any thread. Without it only during the call.
+		virtual void OnFrame(const uint8_t *pRgba, int Width, int Height, size_t Stride, bool BottomUp, int64_t Time, const CInUse &pInUse) = 0;
+	};
+	virtual void ReadFrame(IFrameSink *pSink, int Width, int Height, int64_t Time) = 0;
+	// Freedom: waits so that the picture that is about to be made doesn't have to queue up behind older ones
+	virtual void WaitForLowLatency() = 0;
 
 	virtual void SetWindowGrab(bool Grab) = 0;
 	virtual void NotifyWindow() = 0;

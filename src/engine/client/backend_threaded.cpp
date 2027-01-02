@@ -4,6 +4,7 @@
 #include <base/sphore.h>
 #include <base/str.h>
 #include <base/thread.h>
+#include <base/time.h>
 
 #include <engine/client/backend_sdl.h>
 #include <engine/client/graphics_threaded.h>
@@ -48,6 +49,7 @@ void CGraphicsBackend_Threaded::ThreadFunc(void *pUser)
 			Lock.lock();
 
 			pSelf->m_pBuffer = nullptr;
+			pSelf->m_BufferEndTime.store(time_get_impl(), std::memory_order_relaxed);
 			pSelf->m_BufferInProcess.store(false, std::memory_order_relaxed);
 			pSelf->m_BufferSwapCond.notify_all();
 
@@ -211,6 +213,8 @@ bool CCommandProcessorFragment_General::RunCommand(const CCommandBuffer::SComman
 	switch(pBaseCommand->m_Cmd)
 	{
 	case CCommandBuffer::CMD_SIGNAL: Cmd_Signal(static_cast<const CCommandBuffer::SCommand_Signal *>(pBaseCommand)); break;
+	case CCommandBuffer::CMD_COPY_FRAME: break; // Freedom: the backend can't
+	case CCommandBuffer::CMD_READ_FRAME: break;
 	default: return false;
 	}
 

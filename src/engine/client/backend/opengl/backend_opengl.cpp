@@ -11,7 +11,9 @@
 #endif
 #include <engine/graphics.h>
 
+#include <chrono>
 #include <cstdint>
+#include <thread>
 
 #if defined(BACKEND_AS_OPENGL_ES) || !defined(CONF_BACKEND_OPENGL_ES)
 
@@ -77,27 +79,36 @@ bool CCommandProcessorFragment_OpenGL::IsTexturedState(const CCommandBuffer::SSt
 void CCommandProcessorFragment_OpenGL::SetState(const CCommandBuffer::SState &State, bool Use2DArrayTextures)
 {
 #ifndef BACKEND_GL_MODERN_API
+	const bool Known = m_StateKnown && !Use2DArrayTextures; // Freedom
+
 	// blend
-	switch(State.m_BlendMode)
+	if(!Known || State.m_BlendMode != m_LastState.m_BlendMode)
 	{
-	case EBlendMode::NONE:
-		glDisable(GL_BLEND);
-		break;
-	case EBlendMode::ALPHA:
-		glEnable(GL_BLEND);
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		break;
-	case EBlendMode::ADDITIVE:
-		glEnable(GL_BLEND);
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-		break;
-	default:
-		dbg_assert_failed("Invalid blend mode: %d", (int)State.m_BlendMode);
-	};
+		switch(State.m_BlendMode)
+		{
+		case EBlendMode::NONE:
+			glDisable(GL_BLEND);
+			break;
+		case EBlendMode::ALPHA:
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			break;
+		case EBlendMode::ADDITIVE:
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+			break;
+		default:
+			dbg_assert_failed("Invalid blend mode: %d", (int)State.m_BlendMode);
+		};
+	}
 	m_LastBlendMode = State.m_BlendMode;
 
 	// clip
-	if(State.m_ClipEnable)
+	if(Known && State.m_ClipEnable && m_LastState.m_ClipEnable && State.m_ClipX == m_LastState.m_ClipX && State.m_ClipY == m_LastState.m_ClipY && State.m_ClipW == m_LastState.m_ClipW && State.m_ClipH == m_LastState.m_ClipH)
+	{
+		// still the same
+	}
+	else if(State.m_ClipEnable)
 	{
 		// The clip rectangle is relative to the viewport, whereas glScissor is
 		// relative to the drawable area.
@@ -112,29 +123,37 @@ void CCommandProcessorFragment_OpenGL::SetState(const CCommandBuffer::SState &St
 		m_LastClipEnable = false;
 	}
 
-	glDisable(GL_TEXTURE_2D);
-	if(!m_HasShaders)
+	const bool WasTextured = Known && IsTexturedState(m_LastState);
+	if(!Known)
 	{
-		if(m_Has3DTextures)
-			glDisable(GL_TEXTURE_3D);
-		if(m_Has2DArrayTextures)
+		glDisable(GL_TEXTURE_2D);
+		if(!m_HasShaders)
 		{
-			glDisable(m_2DArrayTarget);
+			if(m_Has3DTextures)
+				glDisable(GL_TEXTURE_3D);
+			if(m_Has2DArrayTextures)
+			{
+				glDisable(m_2DArrayTarget);
+			}
+		}
+
+		if(m_HasShaders && IsNewApi())
+		{
+			glBindSampler(0, 0);
 		}
 	}
-
-	if(m_HasShaders && IsNewApi())
-	{
-		glBindSampler(0, 0);
-	}
+	else if(WasTextured && !IsTexturedState(State))
+		glDisable(GL_TEXTURE_2D);
 
 	// texture
 	if(IsTexturedState(State))
 	{
 		if(!Use2DArrayTextures)
 		{
-			glEnable(GL_TEXTURE_2D);
-			glBindTexture(GL_TEXTURE_2D, m_vTextures[State.m_Texture].m_Tex);
+			if(!WasTextured)
+				glEnable(GL_TEXTURE_2D);
+			if(!WasTextured || State.m_Texture != m_LastState.m_Texture)
+				glBindTexture(GL_TEXTURE_2D, m_vTextures[State.m_Texture].m_Tex);
 
 			if(m_vTextures[State.m_Texture].m_LastWrapMode != State.m_WrapMode)
 			{
@@ -173,9 +192,12 @@ void CCommandProcessorFragment_OpenGL::SetState(const CCommandBuffer::SState &St
 	}
 
 	// screen mapping
-	glMatrixMode(GL_PROJECTION);
-	glLoadIdentity();
-	glOrtho(State.m_ScreenTL.x, State.m_ScreenBR.x, State.m_ScreenBR.y, State.m_ScreenTL.y, -10.0f, 10.f);
+	if(!Known || State.m_ScreenTL != m_LastState.m_ScreenTL || State.m_ScreenBR != m_LastState.m_ScreenBR)
+	{
+		glMatrixMode(GL_PROJECTION);
+		glLoadIdentity();
+		glOrtho(State.m_ScreenTL.x, State.m_ScreenBR.x, State.m_ScreenBR.y, State.m_ScreenTL.y, -10.0f, 10.f);
+	}
 #endif
 }
 
@@ -751,7 +773,17 @@ void CCommandProcessorFragment_OpenGL::TextureCreate(int Slot, int Width, int He
 	m_vTextures[Slot].m_ResizeWidth = -1.f;
 	m_vTextures[Slot].m_ResizeHeight = -1.f;
 
-	if(!m_HasNPOTTextures)
+	// Freedom: copies of the frame have to keep its size. The hardware can do that even with an old context, if not they stay empty.
+	bool KeepSize = m_HasNPOTTextures;
+#ifndef BACKEND_AS_OPENGL_ES
+	if((Flags & (TextureFlag::FRAME_COPY | TextureFlag::KEEP_SIZE)) != 0 && (GLEW_VERSION_2_0 || GLEW_ARB_texture_non_power_of_two))
+	{
+		KeepSize = true;
+		if((Flags & TextureFlag::FRAME_COPY) != 0)
+			GLStoreFormat = GL_RGB;
+	}
+#endif
+	if(!KeepSize)
 	{
 		int PowerOfTwoWidth = HighestBit(Width);
 		int PowerOfTwoHeight = HighestBit(Height);
@@ -989,9 +1021,14 @@ void CCommandProcessorFragment_OpenGL::Cmd_Render(const CCommandBuffer::SCommand
 	glVertexPointer(2, GL_FLOAT, sizeof(CCommandBuffer::SVertex), (char *)pCommand->m_pVertices);
 	glTexCoordPointer(2, GL_FLOAT, sizeof(CCommandBuffer::SVertex), (char *)pCommand->m_pVertices + sizeof(float) * 2);
 	glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(CCommandBuffer::SVertex), (char *)pCommand->m_pVertices + sizeof(float) * 4);
-	glEnableClientState(GL_VERTEX_ARRAY);
-	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	glEnableClientState(GL_COLOR_ARRAY);
+	if(!m_StateKnown)
+	{
+		glEnableClientState(GL_VERTEX_ARRAY);
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glEnableClientState(GL_COLOR_ARRAY);
+	}
+	m_StateKnown = true;
+	m_LastState = pCommand->m_State;
 
 	switch(pCommand->m_PrimType)
 	{
@@ -1077,14 +1114,238 @@ void CCommandProcessorFragment_OpenGL::Cmd_Screenshot(const CCommandBuffer::SCom
 	}
 }
 
+// ------------ Freedom: copies of the frame
+
+void CCommandProcessorFragment_OpenGL::Cmd_CopyFrame(const CCommandBuffer::SCommand_CopyFrame *pCommand)
+{
+	if(pCommand->m_Slot < 0 || pCommand->m_Slot >= (int)m_vTextures.size())
+		return;
+	const CTexture &Texture = m_vTextures[pCommand->m_Slot];
+	if(Texture.m_Tex == 0 || Texture.m_Width != (int)m_CanvasWidth || Texture.m_Height != (int)m_CanvasHeight)
+		return;
+	glBindTexture(GL_TEXTURE_2D, Texture.m_Tex);
+	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, m_ViewportX, m_ViewportY, Texture.m_Width, Texture.m_Height);
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void CCommandProcessorFragment_OpenGL::DestroyFrameRead(SFrameRead &Read)
+{
+#ifndef BACKEND_AS_OPENGL_ES
+	// the sink may still read it, never for long
+	for(int i = 0; i < 2000 && *Read.m_pInUse; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	if(Read.m_pFence)
+		glDeleteSync((GLsync)Read.m_pFence);
+	if(Read.m_Pbo != 0)
+		glDeleteBuffers(1, &Read.m_Pbo); // it isn't mapped anymore then either
+	Read = SFrameRead();
+#endif
+}
+
+void CCommandProcessorFragment_OpenGL::DestroyFrameReads()
+{
+#ifndef BACKEND_AS_OPENGL_ES
+	for(auto &Read : m_aFrameReads)
+		DestroyFrameRead(Read);
+	const auto DestroyTarget = [](TWGLuint &Fbo, TWGLuint &Rbo) {
+		if(Fbo != 0)
+			glDeleteFramebuffers(1, &Fbo);
+		if(Rbo != 0)
+			glDeleteRenderbuffers(1, &Rbo);
+		Fbo = Rbo = 0;
+	};
+	DestroyTarget(m_FrameReadFbo, m_FrameReadRbo);
+	DestroyTarget(m_FrameResolveFbo, m_FrameResolveRbo);
+	m_FrameReadWidth = m_FrameReadHeight = 0;
+	m_FrameResolveWidth = m_FrameResolveHeight = 0;
+#endif
+}
+
+bool CCommandProcessorFragment_OpenGL::DeliverFrameRead(SFrameRead &Read, bool Wait)
+{
+#ifndef BACKEND_AS_OPENGL_ES
+	const size_t Stride = (size_t)Read.m_Width * 4;
+	if(Read.m_pMapped)
+	{
+		const GLenum Result = glClientWaitSync((GLsync)Read.m_pFence, GL_SYNC_FLUSH_COMMANDS_BIT, Wait ? 50000000 : 0);
+		if(!Wait && Result == GL_TIMEOUT_EXPIRED)
+			return false;
+		Read.m_Pending = false;
+		glDeleteSync((GLsync)Read.m_pFence);
+		Read.m_pFence = nullptr;
+		if(Result != GL_ALREADY_SIGNALED && Result != GL_CONDITION_SATISFIED)
+			return true;
+		*Read.m_pInUse = true;
+		Read.m_pSink->OnFrame(Read.m_pMapped, Read.m_Width, Read.m_Height, Stride, true, Read.m_Time, Read.m_pInUse);
+		return true;
+	}
+	Read.m_Pending = false;
+	glBindBuffer(GL_PIXEL_PACK_BUFFER, Read.m_Pbo);
+	if(const void *pData = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY))
+	{
+		Read.m_pSink->OnFrame((const uint8_t *)pData, Read.m_Width, Read.m_Height, Stride, true, Read.m_Time, nullptr);
+		glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+	}
+	glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+#endif
+	return true;
+}
+
+void CCommandProcessorFragment_OpenGL::StartFrameReads()
+{
+#ifndef BACKEND_AS_OPENGL_ES
+	for(auto &Read : m_aFrameReads)
+	{
+		if(!Read.m_Drawn)
+			continue;
+		Read.m_Drawn = false;
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_FrameReadFbo);
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, Read.m_Pbo);
+		glReadPixels(0, 0, Read.m_Width, Read.m_Height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		if(Read.m_pMapped)
+			Read.m_pFence = (void *)glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+		Read.m_Pending = !Read.m_pMapped || Read.m_pFence;
+		Read.m_CommandBuffer = m_NumCommandBuffers;
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+	}
+#endif
+}
+
+void CCommandProcessorFragment_OpenGL::Cmd_ReadFrame(const CCommandBuffer::SCommand_ReadFrame *pCommand)
+{
+#ifndef BACKEND_AS_OPENGL_ES
+	// framebuffer objects, pixel buffers: OpenGL 3.0 or the extensions
+	if(!glGenFramebuffers || !glBlitFramebuffer || !glGenRenderbuffers || !glMapBuffer || !glGenBuffers)
+		return;
+	StartFrameReads();
+
+	// two pictures later the older ones arrived long ago: nothing has to wait for them
+	++m_NumFrameReads;
+	SFrameRead *pFree = nullptr;
+	while(true)
+	{
+		SFrameRead *pOldest = nullptr;
+		pFree = nullptr;
+		for(auto &Read : m_aFrameReads)
+		{
+			if(Read.m_Pending && m_NumFrameReads - Read.m_Number >= 2 && (!pOldest || Read.m_Number < pOldest->m_Number))
+				pOldest = &Read;
+			if(!Read.m_Pending && !*Read.m_pInUse)
+				pFree = &Read;
+		}
+		if(!pOldest)
+			break;
+		DeliverFrameRead(*pOldest, true);
+	}
+	if(!pFree)
+		return; // the sink can't keep up
+
+	const int Width = pCommand->m_Width, Height = pCommand->m_Height;
+	SFrameRead &Read = *pFree;
+	if(Read.m_Pbo == 0 || Read.m_Width != Width || Read.m_Height != Height)
+	{
+		DestroyFrameRead(Read);
+		const GLsizeiptr Size = (GLsizeiptr)Width * Height * 4;
+		glGenBuffers(1, &Read.m_Pbo);
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, Read.m_Pbo);
+		if((GLEW_ARB_buffer_storage || GLEW_VERSION_4_4) && glBufferStorage && glMapBufferRange && glFenceSync && glClientWaitSync && glDeleteSync)
+		{
+			constexpr GLbitfield Access = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+			glBufferStorage(GL_PIXEL_PACK_BUFFER, Size, nullptr, Access | GL_CLIENT_STORAGE_BIT);
+			Read.m_pMapped = (const uint8_t *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, Size, Access);
+		}
+		else
+			glBufferData(GL_PIXEL_PACK_BUFFER, Size, nullptr, GL_STREAM_READ);
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+		Read.m_Width = Width;
+		Read.m_Height = Height;
+	}
+
+	const auto PrepareTarget = [](TWGLuint &Fbo, TWGLuint &Rbo, int &TargetWidth, int &TargetHeight, int NewWidth, int NewHeight) {
+		if(Fbo == 0)
+		{
+			glGenFramebuffers(1, &Fbo);
+			glGenRenderbuffers(1, &Rbo);
+		}
+		if(TargetWidth == NewWidth && TargetHeight == NewHeight)
+			return true;
+		TargetWidth = NewWidth;
+		TargetHeight = NewHeight;
+		glBindRenderbuffer(GL_RENDERBUFFER, Rbo);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, NewWidth, NewHeight);
+		glBindRenderbuffer(GL_RENDERBUFFER, 0);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, Fbo);
+		glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, Rbo);
+		return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	};
+
+	// asking OpenGL for its state would make the driver finish everything first
+	if(m_LastClipEnable)
+		glDisable(GL_SCISSOR_TEST);
+	if(m_FrameSamples < 0)
+	{
+		GLint Samples = 0;
+		glGetIntegerv(GL_SAMPLES, &Samples);
+		m_FrameSamples = Samples;
+	}
+
+	int SrcX = m_ViewportX, SrcY = m_ViewportY;
+	TWGLuint Source = 0;
+	bool Ok = true;
+	if(m_FrameSamples > 1)
+	{
+		Ok = PrepareTarget(m_FrameResolveFbo, m_FrameResolveRbo, m_FrameResolveWidth, m_FrameResolveHeight, m_CanvasWidth, m_CanvasHeight);
+		if(Ok)
+		{
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_FrameResolveFbo);
+			glBlitFramebuffer(SrcX, SrcY, SrcX + m_CanvasWidth, SrcY + m_CanvasHeight, 0, 0, m_CanvasWidth, m_CanvasHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+			Source = m_FrameResolveFbo;
+			SrcX = SrcY = 0;
+		}
+	}
+	Ok = Ok && PrepareTarget(m_FrameReadFbo, m_FrameReadRbo, m_FrameReadWidth, m_FrameReadHeight, Width, Height);
+	if(Ok)
+	{
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, Source);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_FrameReadFbo);
+		glBlitFramebuffer(SrcX, SrcY, SrcX + m_CanvasWidth, SrcY + m_CanvasHeight, 0, 0, Width, Height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+		Read.m_Drawn = true;
+		Read.m_Number = m_NumFrameReads;
+		Read.m_pSink = pCommand->m_pSink;
+		Read.m_Time = pCommand->m_Time;
+	}
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+	if(m_LastClipEnable)
+		glEnable(GL_SCISSOR_TEST);
+#endif
+}
+
 CCommandProcessorFragment_OpenGL::CCommandProcessorFragment_OpenGL()
 {
 	m_vTextures.resize(CCommandBuffer::MAX_TEXTURES);
 	m_HasShaders = false;
 }
 
+void CCommandProcessorFragment_OpenGL::StartCommands(size_t CommandCount, size_t EstimatedRenderCallCount)
+{
+	++m_NumCommandBuffers;
+	m_StateKnown = false;
+	// glReadPixels waits until the driver has worked through everything it got before: at the start of a frame that is nothing
+	StartFrameReads();
+	for(auto &Read : m_aFrameReads)
+	{
+		if(Read.m_Pending && Read.m_pMapped && m_NumCommandBuffers - Read.m_CommandBuffer >= 4)
+			DeliverFrameRead(Read, false);
+	}
+}
+
 ERunCommandReturnTypes CCommandProcessorFragment_OpenGL::RunCommand(const CCommandBuffer::SCommand *pBaseCommand)
 {
+	if(pBaseCommand->m_Cmd != CCommandBuffer::CMD_RENDER)
+		m_StateKnown = false;
 	switch(pBaseCommand->m_Cmd)
 	{
 	case CCommandProcessorFragment_OpenGL::CMD_INIT:
@@ -1122,6 +1383,12 @@ ERunCommandReturnTypes CCommandProcessorFragment_OpenGL::RunCommand(const CComma
 		break;
 	case CCommandBuffer::CMD_TRY_SWAP_AND_SCREENSHOT:
 		Cmd_Screenshot(static_cast<const CCommandBuffer::SCommand_TrySwapAndScreenshot *>(pBaseCommand));
+		break;
+	case CCommandBuffer::CMD_COPY_FRAME: // Freedom
+		Cmd_CopyFrame(static_cast<const CCommandBuffer::SCommand_CopyFrame *>(pBaseCommand));
+		break;
+	case CCommandBuffer::CMD_READ_FRAME: // Freedom
+		Cmd_ReadFrame(static_cast<const CCommandBuffer::SCommand_ReadFrame *>(pBaseCommand));
 		break;
 	case CCommandBuffer::CMD_UPDATE_VIEWPORT:
 		Cmd_Update_Viewport(static_cast<const CCommandBuffer::SCommand_Update_Viewport *>(pBaseCommand));

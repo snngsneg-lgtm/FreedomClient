@@ -32,6 +32,7 @@
 #include <game/client/components/bestclient/ui_theme/widgets.h>
 #include <game/client/components/binds.h>
 #include <game/client/components/console.h>
+#include <game/client/components/freedomclient/menu_theme.h>
 #include <game/client/components/key_binder.h>
 #include <game/client/components/menu_background.h>
 #include <game/client/components/sounds.h>
@@ -160,7 +161,7 @@ int CMenus::DoButton_Menu(CButtonContainer *pButtonContainer, const char *pText,
 		if(WhiteSelected)
 		{
 			// dark text on the white pill: no outline, it shows up as a gray smudge around the letters
-			TextRender()->TextColor(0.06f, 0.06f, 0.08f, 1.0f);
+			TextRender()->TextColor(MenuTheme::SelectedText());
 			TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
 		}
 		else
@@ -287,7 +288,7 @@ int CMenus::DoButton_MenuTab(CButtonContainer *pButtonContainer, const char *pTe
 			const ColorRGBA OldOutline = TextRender()->GetTextOutlineColor();
 			if(Checked)
 			{
-				TextRender()->TextColor(0.06f, 0.06f, 0.08f, AlphaMul);
+				TextRender()->TextColor(MenuTheme::SelectedText().WithAlpha(AlphaMul));
 				// no dark outline on the white pill (it looks like a gray smudge)
 				TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
 			}
@@ -434,7 +435,7 @@ int CMenus::DoButton_CheckBox_Common(const void *pId, const char *pText, const c
 			Box.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.88f + 0.12f * Ui()->HoverAnimation(pId, Hot)), IGraphics::CORNER_ALL, Radius);
 			TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT);
 			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
-			TextRender()->TextColor(0.06f, 0.06f, 0.08f, 1.0f);
+			TextRender()->TextColor(MenuTheme::Ink());
 			TextRender()->TextOutlineColor(0.0f, 0.0f, 0.0f, 0.0f);
 			Ui()->DoLabel(&Box, FontIcon::CHECK, Box.h * CUi::ms_FontmodHeight * 0.85f, TEXTALIGN_MC);
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
@@ -575,7 +576,7 @@ ColorHSLA CMenus::DoButton_ColorPicker(const CUIRect *pRect, unsigned int *pHsla
 	pRect->Margin(3.0f, &Rect);
 
 	pRect->Draw(Outline, IGraphics::CORNER_ALL, 4.0f);
-	Rect.Draw(color_cast<ColorRGBA>(HslaColor), IGraphics::CORNER_ALL, 4.0f);
+	Rect.DrawPlain(color_cast<ColorRGBA>(HslaColor), IGraphics::CORNER_ALL, MenuTheme::Style() == MenuTheme::STYLE_FLAT ? 2.0f : 4.0f);
 
 	if(Ui()->DoButtonLogic(pHslaColor, 0, pRect, BUTTONFLAG_LEFT))
 	{
@@ -908,6 +909,7 @@ void CMenus::RenderLoadingDirect(const char *pCaption, const char *pContent, std
 
 	// need up date this here to get correct
 	ms_GuiColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_UiColor, true));
+	const MenuTheme::CScope Theme(TextRender()); // Freedom
 
 	Ui()->MapScreen();
 
@@ -2643,6 +2645,15 @@ void CMenus::OnRender()
 	Ui()->StartCheck();
 	UpdateColors();
 
+	// Freedom: text that was made with other colors has to be made again
+	const MenuTheme::CScope Theme(TextRender(), Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK);
+	static unsigned s_ThemeHash = 0;
+	if(s_ThemeHash != MenuTheme::Hash())
+	{
+		s_ThemeHash = MenuTheme::Hash();
+		Ui()->OnElementsReset();
+	}
+
 	Ui()->Update();
 
 	if(IsActive())
@@ -2741,10 +2752,10 @@ void CMenus::DrawPopupBox(const CUIRect &Box, ColorRGBA DefaultColor) const
 	// Freedom menu redesign: dim everything behind, glass card with a thin light border
 	Ui()->Screen()->Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.45f), IGraphics::CORNER_NONE, 0.0f);
 	const bool Warning = DefaultColor.r > DefaultColor.g + 0.1f;
-	Box.Draw(Warning ? ColorRGBA(1.0f, 0.45f, 0.45f, 0.3f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.14f), IGraphics::CORNER_ALL, 18.0f);
-	CUIRect Inner;
-	Box.Margin(1.0f, &Inner);
-	Inner.Draw(Warning ? ColorRGBA(0.2f, 0.035f, 0.045f, 0.97f) : ColorRGBA(0.05f, 0.05f, 0.065f, 0.97f), IGraphics::CORNER_ALL, 17.0f);
+	MenuTheme::DrawCard(Box, Warning ? ColorRGBA(1.0f, 0.45f, 0.45f, 0.3f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.14f),
+		Warning ? ColorRGBA(0.2f, 0.035f, 0.045f, 0.97f) : ColorRGBA(0.05f, 0.05f, 0.065f, 0.97f), 18.0f);
+	if(MenuTheme::Style() != MenuTheme::STYLE_GLASS)
+		return;
 	// small handle on top
 	const CUIRect Handle = {Box.x + Box.w / 2.0f - 18.0f, Box.y + 7.0f, 36.0f, 3.0f};
 	Handle.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_ALL, 1.5f);
@@ -2931,7 +2942,7 @@ void CMenus::RenderRedesignDust(float ScreenWidth, float ScreenHeight, float Tim
 			mix(Layer.m_SizeMin, Layer.m_SizeMax, DustRandom(Seed, 2)), Alpha, Twinkle, Seed};
 	};
 	const auto DrawSprite = [&](float x, float y, float Half, ColorRGBA Color) {
-		Graphics()->SetColor(Color);
+		Graphics()->SetColor(MenuTheme::Map(Color));
 		const IGraphics::CQuadItem Item(x - Half, y - Half, Half * 2.0f, Half * 2.0f);
 		Graphics()->QuadsDrawTL(&Item, 1);
 	};
@@ -3010,7 +3021,7 @@ void CMenus::BeginSoftGlows()
 
 void CMenus::DrawSoftGlowQuad(float CenterX, float CenterY, float Radius, ColorRGBA Color)
 {
-	Graphics()->SetColor(Color);
+	Graphics()->SetColor(MenuTheme::Map(Color));
 	const IGraphics::CQuadItem Item(CenterX - Radius, CenterY - Radius, Radius * 2.0f, Radius * 2.0f);
 	Graphics()->QuadsDrawTL(&Item, 1);
 }
@@ -3039,11 +3050,35 @@ void CMenus::RenderRedesignBackground()
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
 
-	// deep black vertical gradient
-	Graphics()->SetColor4(ColorRGBA(0.015f, 0.015f, 0.02f, 1.0f), ColorRGBA(0.015f, 0.015f, 0.02f, 1.0f),
-		ColorRGBA(0.085f, 0.085f, 0.1f, 1.0f), ColorRGBA(0.085f, 0.085f, 0.1f, 1.0f));
+	// deep black vertical gradient, the other styles have a plain one
+	const int Style = MenuTheme::Style();
+	const ColorRGBA Top = MenuTheme::Background(false), Bottom = MenuTheme::Background(true);
+	Graphics()->SetColor4(Top, Top, Bottom, Bottom);
 	const IGraphics::CQuadItem Base(0, 0, ScreenWidth, ScreenHeight);
 	Graphics()->QuadsDrawTL(&Base, 1);
+	if(Style != MenuTheme::STYLE_GLASS)
+	{
+		if(Style == MenuTheme::STYLE_OUTLINE)
+		{
+			// a wide thin grid
+			constexpr float Spacing = 30.0f;
+			const float Pixel = ScreenHeight / std::max(Graphics()->ScreenHeight(), 1);
+			Graphics()->SetColor(MenuTheme::Map(ColorRGBA(1.0f, 1.0f, 1.0f, 0.035f)));
+			for(float x = std::fmod(ScreenWidth / 2.0f, Spacing); x < ScreenWidth; x += Spacing)
+			{
+				const IGraphics::CQuadItem Line(x, 0.0f, Pixel, ScreenHeight);
+				Graphics()->QuadsDrawTL(&Line, 1);
+			}
+			for(float y = Spacing / 2.0f; y < ScreenHeight; y += Spacing)
+			{
+				const IGraphics::CQuadItem Line(0.0f, y, ScreenWidth, Pixel);
+				Graphics()->QuadsDrawTL(&Line, 1);
+			}
+		}
+		Graphics()->QuadsEnd();
+		Ui()->MapScreen();
+		return;
+	}
 	Graphics()->QuadsEnd();
 
 	// soft white glows drifting slowly (one textured quad each)
@@ -3075,7 +3110,7 @@ void CMenus::RenderRedesignBackground()
 		constexpr float Spacing = 26.0f;
 		constexpr float Thickness = 0.6f;
 		const float Offset = std::fmod(Time * 4.0f, Spacing);
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 0.028f);
+		Graphics()->SetColor(MenuTheme::Map(ColorRGBA(1.0f, 1.0f, 1.0f, 0.028f)));
 		for(float x = -ScreenHeight - Spacing + Offset; x < ScreenWidth + Spacing; x += Spacing)
 		{
 			const IGraphics::CFreeformItem Line(

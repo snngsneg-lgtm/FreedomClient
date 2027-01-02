@@ -102,5 +102,9 @@ void CBackground::OnRender()
 	if(g_Config.m_ClOverlayEntities != 100)
 		return;
 
+	// Freedom: an own background takes its place
+	if(GameClient()->m_MapBackdrop.HidesMapBackground())
+		return;
+
 	CMapLayers::OnRender();
 }

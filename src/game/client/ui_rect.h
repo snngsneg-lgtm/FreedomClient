@@ -15,6 +15,10 @@ class CUIRect
 public:
 	static void Init(IGraphics *pGraphics) { ms_pGraphics = pGraphics; }
 
+	// Freedom: the visible part of the user interface (nullptr: all), what is above or below of it doesn't have to be drawn
+	static void SetVisiblePart(const CUIRect *pPart, const CUIRect *pScreen);
+	bool IsOutOfSight(float Margin) const;
+
 	float x, y, w, h;
 
 	/**
@@ -135,6 +139,10 @@ public:
 	 * @param Rounding
 	 */
 	void Draw(ColorRGBA Color, int Corners, float Rounding) const;
+	// Freedom: exactly this color and rounding, whatever the theme of the menu is
+	void DrawPlain(ColorRGBA Color, int Corners, float Rounding) const;
+	// Freedom: a thin smooth frame just inside
+	void DrawFrame(ColorRGBA Color, float Rounding) const;
 	// Freedom: soft one-pixel edge around a rounded box; needs an open untextured quad batch (see Draw)
 	void DrawEdgeFeather(ColorRGBA Color, int Corners, float Rounding) const;
 	void Draw4(ColorRGBA ColorTopLeft, ColorRGBA ColorTopRight, ColorRGBA ColorBottomLeft, ColorRGBA ColorBottomRight, int Corners, float Rounding) const;

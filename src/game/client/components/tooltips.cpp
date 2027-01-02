@@ -2,6 +2,7 @@
 
 #include <base/time.h>
 
+#include <game/client/components/freedomclient/menu_theme.h>
 #include <game/client/ui.h>
 
 CTooltips::CTooltips()
@@ -134,6 +135,7 @@ void CTooltips::OnRender()
 			Rect.y = std::clamp(Ui()->MouseY() - Rect.h / 2.0f, Margin, pScreen->h - Rect.h - Margin);
 		}
 
+		const MenuTheme::CScope Theme(TextRender());
 		if(CUi::MenuRedesign())
 		{
 			// Freedom menu redesign: dark glass tooltip with a thin light border, slides up while fading in

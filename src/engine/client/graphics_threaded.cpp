@@ -29,6 +29,8 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 
 class CSemaphore;
 
@@ -414,6 +416,10 @@ static CCommandBuffer::SCommand_Texture_Create LoadTextureCreateCommand(int Text
 		Cmd.m_Flags |= TextureFlag::TO_3D_TEXTURE;
 	if((Flags & IGraphics::TEXLOAD_NO_2D_TEXTURE) != 0)
 		Cmd.m_Flags |= TextureFlag::NO_2D_TEXTURE;
+	if((Flags & IGraphics::TEXLOAD_KEEP_SIZE) != 0)
+		Cmd.m_Flags |= TextureFlag::KEEP_SIZE;
+	if((Flags & IGraphics::TEXLOAD_FRAME_COPY) != 0)
+		Cmd.m_Flags |= TextureFlag::FRAME_COPY | TextureFlag::NO_MIPMAPS;
 
 	return Cmd;
 }
@@ -1131,14 +1137,16 @@ void CGraphics_Threaded::DrawRectExt(float x, float y, float w, float h, float r
 	size_t NumItems = 0;
 
 	const SRoundedCornerTable &Table = RoundedCornerTable();
-	for(int i = 0; i < NumSegments; i += 2)
+	const CScreenRect CornerScreen = GetScreen();
+	const int Step = RoundedCornerStep(r * ScreenWidth() / std::max(absolute(CornerScreen.m_BottomRight.x - CornerScreen.m_TopLeft.x), 0.001f));
+	for(int i = 0; i < NumSegments; i += 2 * Step)
 	{
 		const float Ca1 = Table.m_aCos[i];
-		const float Ca2 = Table.m_aCos[i + 1];
-		const float Ca3 = Table.m_aCos[i + 2];
+		const float Ca2 = Table.m_aCos[i + Step];
+		const float Ca3 = Table.m_aCos[i + 2 * Step];
 		const float Sa1 = Table.m_aSin[i];
-		const float Sa2 = Table.m_aSin[i + 1];
-		const float Sa3 = Table.m_aSin[i + 2];
+		const float Sa2 = Table.m_aSin[i + Step];
+		const float Sa3 = Table.m_aSin[i + 2 * Step];
 
 		if(Corners & CORNER_TL)
 			aFreeform[NumItems++] = IGraphics::CFreeformItem(
@@ -2966,7 +2974,61 @@ void CGraphics_Threaded::Swap()
 		AddCmd(Cmd);
 	}
 
+	// Freedom, zero delay: learn how long the two halves of a frame take
+	const int64_t KickTime = time_get_impl();
 	KickCommandBuffer();
+	if(m_FrameKickTime != 0)
+	{
+		const float MaxTime = time_freq() * 0.1f;
+		const auto Learn = [&](float &Average, int64_t Time) { Average += (std::clamp((float)Time, 0.0f, MaxTime) - Average) * 0.1f; };
+		Learn(m_AvgFrameGraphicsTime, m_pBackend->LastBufferEndTime() - m_FrameKickTime);
+		if(m_FrameStartTime != 0)
+			Learn(m_AvgFrameMainTime, KickTime - m_FrameStartTime);
+	}
+	m_FrameKickTime = time_get_impl();
+	m_FrameStartTime = 0;
+}
+
+void CGraphics_Threaded::WaitForLowLatency()
+{
+	// The graphics thread still works on the last frame. Reading the input now would only make it wait there in the next
+	// frame: the reading is put off until the next frame gets ready just when the graphics thread is free.
+	const int64_t StartAt = m_FrameKickTime + (int64_t)(m_AvgFrameGraphicsTime - m_AvgFrameMainTime * 1.1f) - time_freq() / 20000;
+	while(!m_pBackend->IsIdle())
+	{
+		const int64_t Left = StartAt - time_get_impl();
+		if(Left <= 0)
+			break;
+		if(Left > time_freq() / 500)
+			std::this_thread::sleep_for(std::chrono::microseconds(Left * 1000000 / time_freq() / 2));
+		else
+			std::this_thread::yield();
+	}
+	m_FrameStartTime = time_get_impl();
+}
+
+void CGraphics_Threaded::CopyFrameToTexture(CTextureHandle Texture)
+{
+	if(!Texture.IsValid() || Texture.IsNullTexture())
+		return;
+	CCommandBuffer::SCommand_CopyFrame Cmd;
+	Cmd.m_Slot = Texture.Id();
+	AddCmd(Cmd);
+}
+
+bool CGraphics_Threaded::IsFrameCopyBottomUp() const
+{
+	return m_pBackend->IsFrameCopyBottomUp();
+}
+
+void CGraphics_Threaded::ReadFrame(IFrameSink *pSink, int Width, int Height, int64_t Time)
+{
+	CCommandBuffer::SCommand_ReadFrame Cmd;
+	Cmd.m_pSink = pSink;
+	Cmd.m_Width = Width;
+	Cmd.m_Height = Height;
+	Cmd.m_Time = Time;
+	AddCmd(Cmd);
 }
 
 bool CGraphics_Threaded::SetVSync(bool State)

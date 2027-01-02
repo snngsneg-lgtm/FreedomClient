@@ -1430,7 +1430,17 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 	}
 
 	DirectoryButton.HSplitTop(5.0f, nullptr, &DirectoryButton);
-	DirectoryButton.VSplitRight(175.0f, nullptr, &DirectoryButton);
+	CUIRect InvisibleHook;
+	DirectoryButton.VSplitRight(175.0f, &InvisibleHook, &DirectoryButton);
+	if(s_CurCustomTab == ASSETS_TAB_GAME)
+	{
+		// Freedom: the hook belongs to the textures of the game
+		const char *pLabel = AssetsText("Невидимый хук", "Invisible hook");
+		InvisibleHook.VSplitRight(10.0f, &InvisibleHook, nullptr);
+		InvisibleHook.VSplitRight(std::min(InvisibleHook.w, InvisibleHook.h + 10.0f + TextRender()->TextWidth(InvisibleHook.h * CUi::ms_FontmodHeight, pLabel)), nullptr, &InvisibleHook);
+		if(DoButton_CheckBox(&g_Config.m_FcInvisibleHook, pLabel, g_Config.m_FcInvisibleHook, &InvisibleHook))
+			g_Config.m_FcInvisibleHook ^= 1;
+	}
 	DirectoryButton.VSplitRight(25.0f, &DirectoryButton, &ReloadButton);
 	DirectoryButton.VSplitRight(10.0f, &DirectoryButton, nullptr);
 	static CButtonContainer s_AssetsDirId;

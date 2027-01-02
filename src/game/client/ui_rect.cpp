@@ -4,6 +4,8 @@
 
 #include "ui.h"
 
+#include <game/client/components/freedomclient/menu_theme.h>
+
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 
@@ -175,7 +177,40 @@ bool CUIRect::Inside(vec2 Point) const
 	return Point.x >= x && Point.x < x + w && Point.y >= y && Point.y < y + h;
 }
 
+static bool gs_HasVisiblePart = false;
+static CUIRect gs_VisiblePart;
+static CUIRect gs_VisibleScreen;
+
+void CUIRect::SetVisiblePart(const CUIRect *pPart, const CUIRect *pScreen)
+{
+	gs_HasVisiblePart = pPart != nullptr;
+	if(pPart)
+	{
+		gs_VisiblePart = *pPart;
+		gs_VisibleScreen = *pScreen;
+	}
+}
+
+bool CUIRect::IsOutOfSight(float Margin) const
+{
+	if(!gs_HasVisiblePart || (y + h + Margin >= gs_VisiblePart.y && y - Margin <= gs_VisiblePart.y + gs_VisiblePart.h))
+		return false;
+	// other coordinates are used for example in the previews
+	const CScreenRect Screen = ms_pGraphics->GetScreen();
+	return Screen.m_TopLeft.x == 0.0f && Screen.m_TopLeft.y == 0.0f && Screen.m_BottomRight.x == gs_VisibleScreen.w && Screen.m_BottomRight.y == gs_VisibleScreen.h;
+}
+
 void CUIRect::Draw(ColorRGBA Color, int Corners, float Rounding) const
+{
+	if(gs_HasVisiblePart && IsOutOfSight(4.0f))
+		return;
+	if(MenuTheme::IsActive())
+		MenuTheme::Draw(*this, Color, Corners, Rounding);
+	else
+		DrawPlain(Color, Corners, Rounding);
+}
+
+void CUIRect::DrawPlain(ColorRGBA Color, int Corners, float Rounding) const
 {
 	// Freedom look: soften the edges of rounded boxes (one-pixel feather), the
 	// plain rounded rect has hard aliased edges that look jagged on pills.
@@ -266,6 +301,7 @@ void CUIRect::DrawEdgeFeather(ColorRGBA Color, int Corners, float Rounding) cons
 
 	// corners: arc ring for rounded corners, a small square for sharp ones
 	constexpr int Segments = FEATHER_SEGMENTS;
+	const int Step = IGraphics::RoundedCornerStep(Rounding * ms_pGraphics->ScreenWidth() / std::max(Screen.m_BottomRight.x - Screen.m_TopLeft.x, 0.001f));
 	const SFeatherArcTable &Table = gs_FeatherArcTable;
 	struct SCorner
 	{
@@ -282,19 +318,67 @@ void CUIRect::DrawEdgeFeather(ColorRGBA Color, int Corners, float Rounding) cons
 		if(C.m_R <= 0.0f)
 			continue; // sharp corner: the edge strips are enough
 		IGraphics::CFreeformItem aArc[Segments];
-		for(int i = 0; i < Segments; ++i)
+		int NumPieces = 0;
+		for(int i = 0; i < Segments; i += Step)
 		{
 			const float Ca1 = Table.m_aCos[i] * C.m_Sx, Sa1 = Table.m_aSin[i] * C.m_Sy;
-			const float Ca2 = Table.m_aCos[i + 1] * C.m_Sx, Sa2 = Table.m_aSin[i + 1] * C.m_Sy;
+			const float Ca2 = Table.m_aCos[i + Step] * C.m_Sx, Sa2 = Table.m_aSin[i + Step] * C.m_Sy;
 			const float Ri = C.m_R, Ro = C.m_R + F;
-			aArc[i] = IGraphics::CFreeformItem(
+			aArc[NumPieces++] = IGraphics::CFreeformItem(
 				C.m_Cx + Ca1 * Ri, C.m_Cy + Sa1 * Ri,
 				C.m_Cx + Ca1 * Ro, C.m_Cy + Sa1 * Ro,
 				C.m_Cx + Ca2 * Ri, C.m_Cy + Sa2 * Ri,
 				C.m_Cx + Ca2 * Ro, C.m_Cy + Sa2 * Ro);
 		}
-		ms_pGraphics->QuadsDrawFreeform(aArc, Segments);
+		ms_pGraphics->QuadsDrawFreeform(aArc, NumPieces);
 	}
+}
+
+void CUIRect::DrawFrame(ColorRGBA Color, float Rounding) const
+{
+	const CScreenRect Screen = ms_pGraphics->GetScreen();
+	const float Pixel = (Screen.m_BottomRight.x - Screen.m_TopLeft.x) / std::max(ms_pGraphics->ScreenWidth(), 1);
+	const float R = std::clamp(Rounding, Pixel * 3.0f, std::max(std::min(w, h) / 2.0f, Pixel * 3.0f));
+	const int Step = IGraphics::RoundedCornerStep(R / std::max(Pixel, 0.0001f));
+	const SFeatherArcTable &Table = gs_FeatherArcTable;
+	const ColorRGBA Clear = Color.WithAlpha(0.0f);
+	// from the outside to the inside: gets visible, full, disappears
+	const float Full = std::max(Pixel, 0.6f);
+	const float aInset[4] = {-Pixel * 0.5f, Pixel * 0.5f, Full, Full + Pixel};
+	const ColorRGBA aColors[4] = {Clear, Color, Color, Clear};
+
+	ms_pGraphics->TextureClear();
+	ms_pGraphics->QuadsBegin();
+	for(int Band = 0; Band < 3; ++Band)
+	{
+		const float o = aInset[Band], i = aInset[Band + 1];
+		if(i <= o)
+			continue;
+		const ColorRGBA &Out = aColors[Band], &In = aColors[Band + 1];
+		// freeform point 2 and 3 take the last two colors in reverse, see DrawEdgeFeather
+		ms_pGraphics->SetColor4(Out, Out, In, In);
+		const IGraphics::CFreeformItem aSides[4] = {
+			{x + R, y + o, x + w - R, y + o, x + R, y + i, x + w - R, y + i},
+			{x + R, y + h - o, x + w - R, y + h - o, x + R, y + h - i, x + w - R, y + h - i},
+			{x + o, y + R, x + o, y + h - R, x + i, y + R, x + i, y + h - R},
+			{x + w - o, y + R, x + w - o, y + h - R, x + w - i, y + R, x + w - i, y + h - R}};
+		ms_pGraphics->QuadsDrawFreeform(aSides, 4);
+		const float Ro = R - o, Ri = std::max(R - i, 0.0f);
+		for(int Corner = 0; Corner < 4; ++Corner)
+		{
+			const float Sx = Corner & 1 ? 1.0f : -1.0f, Sy = Corner & 2 ? 1.0f : -1.0f;
+			const float Cx = Corner & 1 ? x + w - R : x + R, Cy = Corner & 2 ? y + h - R : y + R;
+			IGraphics::CFreeformItem aArc[FEATHER_SEGMENTS];
+			int NumPieces = 0;
+			for(int s = 0; s < FEATHER_SEGMENTS; s += Step)
+			{
+				const float Ca1 = Table.m_aCos[s] * Sx, Sa1 = Table.m_aSin[s] * Sy, Ca2 = Table.m_aCos[s + Step] * Sx, Sa2 = Table.m_aSin[s + Step] * Sy;
+				aArc[NumPieces++] = IGraphics::CFreeformItem(Cx + Ca1 * Ro, Cy + Sa1 * Ro, Cx + Ca2 * Ro, Cy + Sa2 * Ro, Cx + Ca1 * Ri, Cy + Sa1 * Ri, Cx + Ca2 * Ri, Cy + Sa2 * Ri);
+			}
+			ms_pGraphics->QuadsDrawFreeform(aArc, NumPieces);
+		}
+	}
+	ms_pGraphics->QuadsEnd();
 }
 
 void CUIRect::Draw4(ColorRGBA ColorTopLeft, ColorRGBA ColorTopRight, ColorRGBA ColorBottomLeft, ColorRGBA ColorBottomRight, int Corners, float Rounding) const

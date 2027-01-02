@@ -71,6 +71,8 @@ public:
 	float m_ExtraAlpha = 1.0f;
 	bool m_OuterClip = false;
 	int m_aOuterClip[4] = {0, 0, 0, 0}; // x, y, w, h in pixels
+	// Freedom: leave out the groups that move slower or faster than the map (sky, mountains, clouds)
+	bool m_HideScenery = false;
 };
 
 class CRenderLayer : public CRenderComponent

@@ -3448,6 +3448,14 @@ void CClient::Run()
 			m_aCmdEditMap[0] = 0;
 		}
 
+		// Freedom, zero delay: the keys and the mouse are read as late as possible
+		if(g_Config.m_FcZeroDelay
+#if defined(CONF_VIDEORECORDER)
+			&& !IVideo::Current()
+#endif
+		)
+			m_pGraphics->WaitForLowLatency();
+
 		// update input
 		if(Input()->Update())
 		{

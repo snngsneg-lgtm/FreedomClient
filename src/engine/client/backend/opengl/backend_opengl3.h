@@ -12,6 +12,8 @@
 
 #include "backend_opengl.h"
 
+#include <deque>
+
 class CGLSLPrimitiveExProgram;
 class CGLSLQuadProgram;
 class CGLSLSpriteMultipleProgram;
@@ -68,6 +70,32 @@ protected:
 	std::vector<SBufferContainer> m_vBufferContainers;
 
 	std::vector<TWGLuint> m_vBufferObjectIndices;
+
+	// Freedom: for every new name the driver waits for its own thread, with a few texts that takes longer than all the rest
+	// of a frame. Small buffers (every text has one) are kept instead of deleted, together with their vertex array, and
+	// filled again a few frames later. The names of new ones are requested in bulk.
+	struct SSpareBuffer
+	{
+		TWGLuint m_BufferId;
+		SBufferContainer m_Container;
+		uint64_t m_LastUse;
+	};
+	static constexpr int MAX_SPARE_SIZE_BITS = 16;
+	static constexpr uint64_t SPARE_REST = 4; // command buffers until the graphics card is certainly done with it
+	static constexpr uint64_t SPARE_LIFETIME = 5000;
+	std::deque<SSpareBuffer> m_avSpareBuffers[MAX_SPARE_SIZE_BITS + 1]; // by the size, powers of two
+	std::vector<size_t> m_vBufferObjectSizes;
+	std::vector<SBufferContainer> m_vBufferObjectContainers; // the vertex array that came with a used one, until it is needed
+	std::vector<TWGLuint> m_vNewBufferIds;
+	std::vector<TWGLuint> m_vNewVertArrayIds;
+
+	TWGLuint NewBufferId();
+	TWGLuint NewVertArrayId();
+	void DestroySpareContainer(int BufferIndex);
+	bool KeepBuffer(int BufferIndex, SBufferContainer &Container);
+	void DestroySpareBuffers(uint64_t UnusedFor);
+
+	void StartCommands(size_t CommandCount, size_t EstimatedRenderCallCount) override;
 
 	CCommandBuffer::SColorf m_ClearColor;
 

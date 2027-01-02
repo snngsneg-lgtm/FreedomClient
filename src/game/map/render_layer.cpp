@@ -228,6 +228,9 @@ CRenderLayerGroup::CRenderLayerGroup(int GroupId, CMapItemGroup *pGroup) :
 
 bool CRenderLayerGroup::DoRender(const CRenderLayerParams &Params)
 {
+	// Freedom
+	if(Params.m_HideScenery && (m_pGroup->m_ParallaxX != 100 || m_pGroup->m_ParallaxY != 100))
+		return false;
 	// bestclient: the minimap renders the map design into a clipped rectangle
 	if(Params.m_OuterClip)
 		Graphics()->ClipEnable(Params.m_aOuterClip[0], Params.m_aOuterClip[1], Params.m_aOuterClip[2], Params.m_aOuterClip[3]);

@@ -143,9 +143,11 @@ void CGameClient::OnConsoleInit()
 					      &m_Rainbow, // TClient
 					      &m_MapSounds,
 					      &m_Censor,
+					      &m_MapBackdrop, // Freedom: own background of the maps
 					      &m_Background, // render instead of m_MapLayersBackground when g_Config.m_ClOverlayEntities == 100
 					      &m_MapLayersBackground, // first to render
 					      &m_BgDraw, // TClient
+					      &m_BackgroundBlur, // Freedom: motion blur of everything drawn up to here
 					      &m_Particles.m_RenderTrail,
 					      &m_Particles.m_RenderTrailExtra,
 					      &m_Items,
@@ -172,6 +174,7 @@ void CGameClient::OnConsoleInit()
 					      &m_PlayerIndicator, // TClient
 					      &m_Mod, // TClient
 					      &m_CustomCommunities, // TClient
+					      &m_WorldBlur, // Freedom: motion blur of everything drawn up to here
 					      &m_Hud,
 					      &m_Minimap, // bestclient: small HUD minimap (the full map is drawn right before the menus)
 					      &m_FinishPrediction, // bestclient
@@ -208,6 +211,7 @@ void CGameClient::OnConsoleInit()
 					      &m_ShowPoints, // bestclient
 					      &m_BcTools, // bestclient
 					      &m_HudEditor, // bestclient: drawn over everything
+					      &m_Clips, // Freedom: takes the finished picture
 					      &m_EyeComfort}); // Freedom: the warm filter, over everything
 
 	// build the input stack

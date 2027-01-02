@@ -12,6 +12,7 @@
 
 #include <generated/client_data.h>
 
+#include <game/client/components/freedomclient/menu_theme.h>
 #include <game/client/gameclient.h>
 #include <game/client/ui.h>
 #include <game/localization.h>
@@ -36,7 +37,8 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	{
 		// soft white glow behind the logo, gently breathing (smooth gradient, no rings)
 		const float Breath = 0.85f + 0.15f * std::sin(Client()->GlobalTime() * 1.3f);
-		GameClient()->m_Menus.DrawSoftGlow(LogoCenterX, MainView.h * 0.52f, 190.0f, ColorRGBA(1.0f, 1.0f, 1.0f, 0.12f * Breath));
+		if(MenuTheme::Style() == MenuTheme::STYLE_GLASS)
+			GameClient()->m_Menus.DrawSoftGlow(LogoCenterX, MainView.h * 0.52f, 190.0f, ColorRGBA(1.0f, 1.0f, 1.0f, 0.12f * Breath));
 	}
 
 	// render logo
@@ -137,10 +139,8 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		{
 			// glass card around the column
 			CUIRect Card = {Menu.x - 14.0f, Menu.y - 14.0f, Menu.w + 28.0f, Menu.h + 28.0f};
-			Card.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.1f), IGraphics::CORNER_ALL, 20.0f);
-			CUIRect CardInner;
-			Card.Margin(1.0f, &CardInner);
-			CardInner.Draw(ColorRGBA(0.03f, 0.03f, 0.045f, 0.72f), IGraphics::CORNER_ALL, 19.0f);
+			if(MenuTheme::Style() == MenuTheme::STYLE_GLASS || MenuTheme::Style() == MenuTheme::STYLE_FLAT)
+				MenuTheme::DrawCard(Card, ColorRGBA(1.0f, 1.0f, 1.0f, 0.1f), ColorRGBA(0.03f, 0.03f, 0.045f, 0.72f), 20.0f);
 		}
 	}
 	// icon on the left side of a start menu button (redesign only)

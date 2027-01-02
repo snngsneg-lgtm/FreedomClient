@@ -75,6 +75,9 @@ public:
 	void RunBufferSingleThreadedUnsafe(CCommandBuffer *pBuffer) override;
 	bool IsIdle() const override;
 	void WaitForIdle() override;
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	int64_t LastBufferEndTime() const override { return m_BufferEndTime.load(std::memory_order_relaxed); } // Freedom
+#endif
 
 	void ProcessError(const SGfxErrorContainer &Error);
 
@@ -96,6 +99,7 @@ private:
 	CCommandBuffer *m_pBuffer;
 	bool m_Started = false;
 	std::atomic_bool m_BufferInProcess;
+	std::atomic<int64_t> m_BufferEndTime{0}; // Freedom
 	void *m_pThread;
 	static void ThreadFunc(void *pUser);
 #endif
@@ -247,6 +251,8 @@ public:
 	uint64_t StagingMemoryUsage() const override;
 
 	const TTwGraphicsGpuList &GetGpus() const override;
+
+	bool IsFrameCopyBottomUp() const override { return m_BackendType != BACKEND_TYPE_VULKAN; } // Freedom
 
 	int GetNumScreens() const override { return m_NumScreens; }
 	const char *GetScreenName(int Screen) const override;

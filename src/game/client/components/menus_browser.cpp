@@ -19,6 +19,7 @@
 
 #include <game/client/animstate.h>
 #include <game/client/components/countryflags.h>
+#include <game/client/components/freedomclient/menu_theme.h>
 #include <game/client/gameclient.h>
 #include <game/client/ui.h>
 #include <game/client/ui_listbox.h>
@@ -1984,7 +1985,7 @@ void CMenus::RenderServerbrowserTabBar(CUIRect TabBar)
 			const bool UnderChip = absolute(s_HighlightX - SegmentW * Page) < SegmentW * 0.5f;
 			if(!Active && Ui()->HotItem() == &s_aTabButtons[Page])
 				Segment.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.08f), IGraphics::CORNER_ALL, InnerRadius);
-			const ColorRGBA LabelColor = UnderChip ? ColorRGBA(0.06f, 0.06f, 0.08f, 1.0f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.75f);
+			const ColorRGBA LabelColor = UnderChip ? MenuTheme::SelectedText() : ColorRGBA(1.0f, 1.0f, 1.0f, 0.75f);
 
 			// icon + label centered together
 			constexpr float IconSize = 11.0f;

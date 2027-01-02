@@ -70,7 +70,7 @@ void CFallingFx::Splash(vec2 Pos, vec2 Vel)
 		P.m_Kind = KIND_SPLASH;
 		P.m_Pos = Pos + vec2(0.0f, -1.0f);
 		P.m_Vel = vec2((random_float() - 0.5f) * 110.0f + Vel.x * 0.15f, -(70.0f + random_float() * 110.0f));
-		P.m_Size = 1.6f + random_float() * 1.0f;
+		P.m_Size = (1.6f + random_float() * 1.0f) * m_Scale;
 		P.m_Color = ColorRGBA(0.85f, 0.92f, 1.0f, 0.55f + random_float() * 0.3f);
 		P.m_Show = 1.0f;
 		P.m_OnTee = -1;
@@ -144,7 +144,33 @@ void CFallingFx::Spawn(int Kind, float Left, float Right, float YMin, float YMax
 		P.m_Rest = P.m_Size * 0.17f;
 		break;
 	}
+	P.m_Size *= m_Scale;
+	P.m_Rest *= m_Scale;
 	m_vParticles.push_back(P);
+}
+
+// the size was changed: what is falling and lying already changes with it
+void CFallingFx::UpdateScale()
+{
+	const float Scale = g_Config.m_FcFxSize / 100.0f;
+	if(Scale == m_Scale)
+		return;
+	const float Ratio = Scale / m_Scale;
+	m_Scale = Scale;
+	for(SParticle &P : m_vParticles)
+	{
+		const float LastRest = P.m_Rest;
+		P.m_Size *= Ratio;
+		P.m_Rest *= Ratio;
+		if(P.m_Lying)
+		{
+			// it still lies on the same surface
+			const float Shift = LastRest - P.m_Rest;
+			P.m_Pos.y += Shift;
+			P.m_LandY0 += Shift;
+			P.m_TeeOffset.y += Shift;
+		}
+	}
 }
 
 void CFallingFx::FillArea(const float *pRates, float SpawnWidth, float x0, float x1, float y0, float y1)
@@ -590,6 +616,7 @@ void CFallingFx::OnRender()
 	}
 	const float Delta = std::clamp(Client()->RenderFrameTime(), 0.0f, 0.05f);
 	m_Time += Delta;
+	UpdateScale();
 
 	// the picture of the game: the very screen the tees were drawn in this frame
 	const CScreenRect PreviousScreen = Graphics()->GetScreen();
@@ -616,6 +643,8 @@ void CFallingFx::OnRender()
 			// rain goes to the right a lot on its way down: it starts further left
 			if(Kind == KIND_RAIN)
 				Spawn(Kind, Left - ViewW * 0.6f, Left + ViewW * 1.05f, Top - 60.0f, Top - 10.0f);
+			else if(m_Scale > 1.0f) // big ones start higher, so they don't pop up at the edge
+				Spawn(Kind, Left - ViewW * 0.2f, Left + ViewW * 1.2f, Top - 80.0f * m_Scale, Top - 25.0f * m_Scale);
 			else
 				Spawn(Kind, Left - ViewW * 0.2f, Left + ViewW * 1.2f, Top - 80.0f, Top - 20.0f);
 		}
@@ -706,7 +735,7 @@ void CFallingFx::OnRender()
 		if(P.m_Kind == KIND_RAIN && !P.m_Dead && P.m_Show > 0.02f && Visible(P))
 		{
 			const vec2 Dir = normalize(P.m_Vel);
-			const vec2 Side = vec2(-Dir.y, Dir.x) * 0.7f;
+			const vec2 Side = vec2(-Dir.y, Dir.x) * 0.7f * m_Scale;
 			const vec2 Head = P.m_Pos, Tail = P.m_Pos - Dir * P.m_Size;
 			const ColorRGBA HeadColor = P.m_Color.WithMultipliedAlpha(P.m_Show);
 			const ColorRGBA TailColor = HeadColor.WithAlpha(0.0f);

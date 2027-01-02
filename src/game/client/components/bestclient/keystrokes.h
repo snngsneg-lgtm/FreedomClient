@@ -18,6 +18,12 @@ class CKeystrokes : public CComponent
 	int64_t m_Mouse1EndTime = 0;
 	int64_t m_WheelUpEndTime = 0;
 	int64_t m_WheelDownEndTime = 0;
+	// Freedom
+	bool m_VideoTime = false;
+	int m_ShotClientId = -1;
+	int m_ShotTick = -1;
+	int64_t HighlightTime();
+	void StartShotHighlight(int ClientId, int AttackTick, int64_t EndTime);
 
 	CUIRect GetKeyboardRectInternal(bool IgnoreModuleEnabled) const;
 	CUIRect GetMouseRectInternal(bool IgnoreModuleEnabled) const;

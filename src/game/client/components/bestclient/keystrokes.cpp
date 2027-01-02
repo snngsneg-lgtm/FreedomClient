@@ -356,7 +356,7 @@ namespace
 		switch(MouseButton)
 		{
 		case 1:
-			return Mouse1EndTime > Now || (pPrevCharacter != nullptr && pPrevCharacter->m_AttackTick != pCharacter->m_AttackTick);
+			return Mouse1EndTime > Now;
 		case 2:
 			return pCharacter->m_HookState != HOOK_IDLE;
 		default:
@@ -673,6 +673,8 @@ void CKeystrokes::OnReset()
 	m_Mouse1EndTime = 0;
 	m_WheelUpEndTime = 0;
 	m_WheelDownEndTime = 0;
+	m_ShotClientId = -1;
+	m_ShotTick = -1;
 }
 
 void CKeystrokes::OnRender()
@@ -798,10 +800,34 @@ const CNetObj_PlayerInput *CKeystrokes::GetTrackedInput() const
 	if(SpectatorId < 0)
 		return nullptr;
 
-	if(CCharacter *pCharacter = GameClient()->m_GameWorld.GetCharacterById(SpectatorId))
-		return pCharacter->LatestInput();
-
+	// Freedom: the inputs of other players and of demos aren't known. The predicted world has leftovers at best
+	// (the keys hung or jumped in demos and rendered videos), so what the tee is seen doing counts.
 	return nullptr;
+}
+
+// Freedom: a video being rendered has a time of its own, the highlights must not outlive the change between both
+int64_t CKeystrokes::HighlightTime()
+{
+#if defined(CONF_VIDEORECORDER)
+	const bool Video = IVideo::Current() != nullptr;
+#else
+	const bool Video = false;
+#endif
+	if(Video != m_VideoTime)
+	{
+		OnReset();
+		m_VideoTime = Video;
+	}
+	return time();
+}
+
+void CKeystrokes::StartShotHighlight(int ClientId, int AttackTick, int64_t EndTime)
+{
+	if(ClientId == m_ShotClientId && AttackTick == m_ShotTick)
+		return;
+	m_ShotClientId = ClientId;
+	m_ShotTick = AttackTick;
+	m_Mouse1EndTime = EndTime;
 }
 
 void CKeystrokes::RenderKeyboardInternal(bool ForcePreview, bool IgnoreModuleEnabled)
@@ -826,12 +852,12 @@ void CKeystrokes::RenderKeyboardInternal(bool ForcePreview, bool IgnoreModuleEna
 
 	if(IsKeystrokesMinecraftStyle())
 	{
-		const int64_t Now = time_get();
+		const int64_t Now = HighlightTime();
 		const int64_t HighlightDuration = time_freq() * KEYSTROKES_WHEEL_HIGHLIGHT_MS / 1000;
 		if(!ForcePreview && HasTrackedPlayer && pTrackedInput == nullptr && pTrackedCharacter != nullptr && pPrevTrackedCharacter != nullptr &&
 			pPrevTrackedCharacter->m_AttackTick != pTrackedCharacter->m_AttackTick)
 		{
-			m_Mouse1EndTime = Now + HighlightDuration;
+			StartShotHighlight(TrackedClientId, pTrackedCharacter->m_AttackTick, Now + HighlightDuration);
 		}
 
 		const auto McLayout = BuildKeystrokesMcLayout(&GameClient()->m_Binds);
@@ -906,7 +932,7 @@ void CKeystrokes::RenderMouseInternal(bool ForcePreview, bool IgnoreModuleEnable
 	const auto Layout = HudLayout::Get(HudLayout::MODULE_KEYSTROKES_MOUSE, HudWidth, HudHeight);
 	const auto &Preset = GetKeystrokesMousePreset(g_Config.m_BcKeystrokesMousePreset);
 	const float Scale = GetKeystrokesScale(Layout);
-	const int64_t Now = time_get();
+	const int64_t Now = HighlightTime();
 	const int64_t HighlightDuration = time_freq() * KEYSTROKES_WHEEL_HIGHLIGHT_MS / 1000;
 	const int TrackedClientId = ForcePreview ? -1 : GetTrackedClientId();
 	const bool HasTrackedPlayer = TrackedClientId >= 0;
@@ -926,7 +952,7 @@ void CKeystrokes::RenderMouseInternal(bool ForcePreview, bool IgnoreModuleEnable
 		if(HasTrackedPlayer && pTrackedInput == nullptr && pTrackedCharacter != nullptr && pPrevTrackedCharacter != nullptr &&
 			pPrevTrackedCharacter->m_AttackTick != pTrackedCharacter->m_AttackTick)
 		{
-			m_Mouse1EndTime = Now + HighlightDuration;
+			StartShotHighlight(TrackedClientId, pTrackedCharacter->m_AttackTick, Now + HighlightDuration);
 		}
 	}
 

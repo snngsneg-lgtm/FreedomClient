@@ -43,7 +43,10 @@
 #include "components/bestclient/snap_tap.h"
 #include "components/bestclient/process_priority.h"
 #include "components/bestclient/rollback_demo.h"
+#include "components/freedomclient/clips.h"
 #include "components/freedomclient/eye_comfort.h"
+#include "components/freedomclient/frame_blur.h"
+#include "components/freedomclient/map_backdrop.h"
 #include "components/bestclient/twitch_chat.h"
 #include "components/binds.h"
 #include "components/broadcast.h"
@@ -227,6 +230,10 @@ public:
 	CProcessPriority m_ProcessPriority;
 	CRollbackDemo m_RollbackDemo; // bestclient
 	CEyeComfort m_EyeComfort; // Freedom: warm filter over everything
+	CMapBackdrop m_MapBackdrop; // Freedom: own background of the maps
+	CFrameBlur m_BackgroundBlur = CFrameBlur(CFrameBlur::LAYER_BACKGROUND); // Freedom: motion blur of the background
+	CFrameBlur m_WorldBlur = CFrameBlur(CFrameBlur::LAYER_WORLD); // Freedom: motion blur of the game
+	CClips m_Clips; // Freedom: the last seconds as a video
 	CTwitchChat m_TwitchChat;
 	CCursorTrail m_CursorTrail; // bestclient
 	CSnapTap m_SnapTap; // bestclient

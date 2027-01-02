@@ -1,5 +1,6 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
+#include "clip_recorder.h"
 #include "sound.h"
 
 #include <base/bytes.h>
@@ -188,6 +189,7 @@ static void SdlCallback(void *pUser, Uint8 *pStream, int Len)
 	if(!(IVideo::Current() && g_Config.m_ClVideoSndEnable))
 	{
 		pSound->Mix((short *)pStream, Len / sizeof(short) / 2);
+		CClipRecorder::TapGameSound((const short *)pStream, Len / sizeof(short) / 2, pSound->MixingRate()); // Freedom
 	}
 	else
 	{

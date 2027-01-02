@@ -971,6 +971,31 @@ private:
 	std::vector<VkCommandBuffer> m_vHelperThreadDrawCommandBuffers;
 	std::vector<std::vector<bool>> m_vvUsedThreadDrawCommandBuffer;
 
+	// Freedom: a frame can be interrupted to copy what is drawn so far (motion blur, clips). Every part of the
+	// frame has its own command buffers of the render threads.
+	static constexpr size_t MAX_FRAME_PARTS = 5;
+	size_t m_CurFramePart = 0;
+	size_t ThreadBufferIndex() const { return m_CurFramePart * m_SwapChainImageCount + m_CurImageIndex; }
+
+	// Freedom: pictures on their way to the memory
+	struct SFrameRead
+	{
+		uint32_t m_ImageIndex = 0; // of the swap chain, its fence tells when the picture arrived
+		VkImage m_Image = VK_NULL_HANDLE;
+		SMemoryImageBlock<IMAGE_BUFFER_CACHE_ID> m_ImgMem;
+		VkBuffer m_Buffer = VK_NULL_HANDLE;
+		SDeviceMemoryBlock m_BufferMem;
+		uint8_t *m_pMapped = nullptr;
+		int m_Width = 0;
+		int m_Height = 0;
+		bool m_Pending = false;
+		IGraphics::IFrameSink *m_pSink = nullptr;
+		int64_t m_Time = 0;
+		IGraphics::IFrameSink::CInUse m_pInUse = std::make_shared<std::atomic<bool>>(false);
+	};
+	static constexpr size_t NUM_FRAME_READS = 8;
+	std::array<SFrameRead, NUM_FRAME_READS> m_aFrameReads;
+
 	std::vector<VkCommandBuffer> m_vMemoryCommandBuffers;
 	std::vector<bool> m_vUsedMemoryCommandBuffer;
 
@@ -1035,6 +1060,7 @@ private:
 	std::vector<VkCommandPool> m_vCommandPools;
 
 	VkRenderPass m_VKRenderPass;
+	VkRenderPass m_VKRenderPassContinue = VK_NULL_HANDLE; // Freedom: keeps what is drawn so far
 
 	VkSurfaceFormatKHR m_VKSurfFormat;
 
@@ -1337,6 +1363,10 @@ protected:
 		m_aCommandCallbacks[CommandBufferCMDOff(CCommandBuffer::CMD_RENDER_QUAD_CONTAINER_SPRITE_MULTIPLE)] = {true, [this](SRenderCommandExecuteBuffer &ExecBuffer, const CCommandBuffer::SCommand *pBaseCommand) { Cmd_RenderQuadContainerAsSpriteMultiple_FillExecuteBuffer(ExecBuffer, static_cast<const CCommandBuffer::SCommand_RenderQuadContainerAsSpriteMultiple *>(pBaseCommand)); }, [this](const CCommandBuffer::SCommand *pBaseCommand, SRenderCommandExecuteBuffer &ExecBuffer) { return Cmd_RenderQuadContainerAsSpriteMultiple(static_cast<const CCommandBuffer::SCommand_RenderQuadContainerAsSpriteMultiple *>(pBaseCommand), ExecBuffer); }};
 
 		m_aCommandCallbacks[CommandBufferCMDOff(CCommandBuffer::CMD_SWAP)] = {false, [](SRenderCommandExecuteBuffer &ExecBuffer, const CCommandBuffer::SCommand *pBaseCommand) {}, [this](const CCommandBuffer::SCommand *pBaseCommand, SRenderCommandExecuteBuffer &ExecBuffer) { return Cmd_Swap(static_cast<const CCommandBuffer::SCommand_Swap *>(pBaseCommand)); }};
+
+		// Freedom
+		m_aCommandCallbacks[CommandBufferCMDOff(CCommandBuffer::CMD_COPY_FRAME)] = {false, [](SRenderCommandExecuteBuffer &ExecBuffer, const CCommandBuffer::SCommand *pBaseCommand) {}, [this](const CCommandBuffer::SCommand *pBaseCommand, SRenderCommandExecuteBuffer &ExecBuffer) { return Cmd_CopyFrame(static_cast<const CCommandBuffer::SCommand_CopyFrame *>(pBaseCommand)); }};
+		m_aCommandCallbacks[CommandBufferCMDOff(CCommandBuffer::CMD_READ_FRAME)] = {false, [](SRenderCommandExecuteBuffer &ExecBuffer, const CCommandBuffer::SCommand *pBaseCommand) {}, [this](const CCommandBuffer::SCommand *pBaseCommand, SRenderCommandExecuteBuffer &ExecBuffer) { return Cmd_ReadFrame(static_cast<const CCommandBuffer::SCommand_ReadFrame *>(pBaseCommand)); }};
 
 		m_aCommandCallbacks[CommandBufferCMDOff(CCommandBuffer::CMD_VSYNC)] = {false, [](SRenderCommandExecuteBuffer &ExecBuffer, const CCommandBuffer::SCommand *pBaseCommand) {}, [this](const CCommandBuffer::SCommand *pBaseCommand, SRenderCommandExecuteBuffer &ExecBuffer) { return Cmd_VSync(static_cast<const CCommandBuffer::SCommand_VSync *>(pBaseCommand)); }};
 		m_aCommandCallbacks[CommandBufferCMDOff(CCommandBuffer::CMD_MULTISAMPLING)] = {false, [](SRenderCommandExecuteBuffer &ExecBuffer, const CCommandBuffer::SCommand *pBaseCommand) {}, [this](const CCommandBuffer::SCommand *pBaseCommand, SRenderCommandExecuteBuffer &ExecBuffer) { return Cmd_MultiSampling(static_cast<const CCommandBuffer::SCommand_MultiSampling *>(pBaseCommand)); }};
@@ -2277,15 +2307,9 @@ protected:
 		ShrinkUnusedCaches();
 	}
 
-	[[nodiscard]] bool WaitFrame()
+	// what the render threads recorded for this part of the frame, into the main command buffer
+	void ExecuteThreadCommandBuffers(VkCommandBuffer &CommandBuffer)
 	{
-		FinishRenderThreads();
-		m_LastCommandsInPipeThreadIndex = 0;
-
-		UploadNonFlushedBuffers<true>();
-
-		auto &CommandBuffer = GetMainGraphicCommandBuffer();
-
 		// render threads
 		if(m_ThreadCount > 1)
 		{
@@ -2293,12 +2317,12 @@ protected:
 			size_t RenderThreadCount = m_ThreadCount - 1;
 			for(size_t i = 0; i < RenderThreadCount; ++i)
 			{
-				if(m_vvUsedThreadDrawCommandBuffer[i + 1][m_CurImageIndex])
+				if(m_vvUsedThreadDrawCommandBuffer[i + 1][ThreadBufferIndex()])
 				{
-					const auto &GraphicThreadCommandBuffer = m_vvThreadDrawCommandBuffers[i + 1][m_CurImageIndex];
+					const auto &GraphicThreadCommandBuffer = m_vvThreadDrawCommandBuffers[i + 1][ThreadBufferIndex()];
 					m_vHelperThreadDrawCommandBuffers[ThreadedCommandsUsedCount++] = GraphicThreadCommandBuffer;
 
-					m_vvUsedThreadDrawCommandBuffer[i + 1][m_CurImageIndex] = false;
+					m_vvUsedThreadDrawCommandBuffer[i + 1][ThreadBufferIndex()] = false;
 				}
 			}
 			if(ThreadedCommandsUsedCount > 0)
@@ -2308,16 +2332,219 @@ protected:
 
 			// special case if swap chain was not completed in one runbuffer call
 
-			if(m_vvUsedThreadDrawCommandBuffer[0][m_CurImageIndex])
+			if(m_vvUsedThreadDrawCommandBuffer[0][ThreadBufferIndex()])
 			{
-				auto &GraphicThreadCommandBuffer = m_vvThreadDrawCommandBuffers[0][m_CurImageIndex];
+				auto &GraphicThreadCommandBuffer = m_vvThreadDrawCommandBuffers[0][ThreadBufferIndex()];
 				vkEndCommandBuffer(GraphicThreadCommandBuffer);
 
 				vkCmdExecuteCommands(CommandBuffer, 1, &GraphicThreadCommandBuffer);
 
-				m_vvUsedThreadDrawCommandBuffer[0][m_CurImageIndex] = false;
+				m_vvUsedThreadDrawCommandBuffer[0][ThreadBufferIndex()] = false;
 			}
 		}
+	}
+
+	/************************
+	 * FREEDOM: COPIES OF THE FRAME
+	 ************************/
+
+	static void FrameImageBarrier(VkCommandBuffer CommandBuffer, VkImage Image, VkImageLayout OldLayout, VkImageLayout NewLayout, VkPipelineStageFlags SrcStage, VkAccessFlags SrcAccess, VkPipelineStageFlags DstStage, VkAccessFlags DstAccess)
+	{
+		VkImageMemoryBarrier Barrier{};
+		Barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+		Barrier.oldLayout = OldLayout;
+		Barrier.newLayout = NewLayout;
+		Barrier.srcAccessMask = SrcAccess;
+		Barrier.dstAccessMask = DstAccess;
+		Barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		Barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		Barrier.image = Image;
+		Barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		Barrier.subresourceRange.levelCount = 1;
+		Barrier.subresourceRange.layerCount = 1;
+		vkCmdPipelineBarrier(CommandBuffer, SrcStage, DstStage, 0, 0, nullptr, 0, nullptr, 1, &Barrier);
+	}
+
+	// interrupts the drawing: everything drawn so far is in the image of the swap chain, ready to be copied
+	[[nodiscard]] bool InterruptFrame()
+	{
+		if(m_RenderingPaused || m_CurFramePart + 1 >= MAX_FRAME_PARTS || !m_OptimalSwapChainImageBlitting)
+			return false;
+		FinishRenderThreads();
+		auto &CommandBuffer = GetMainGraphicCommandBuffer();
+		ExecuteThreadCommandBuffers(CommandBuffer);
+		vkCmdEndRenderPass(CommandBuffer);
+		FrameImageBarrier(CommandBuffer, m_vSwapChainImages[m_CurImageIndex], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+		return true;
+	}
+
+	void ContinueFrame()
+	{
+		auto &CommandBuffer = GetMainGraphicCommandBuffer();
+		FrameImageBarrier(CommandBuffer, m_vSwapChainImages[m_CurImageIndex], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+
+		VkRenderPassBeginInfo RenderPassInfo{};
+		RenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+		RenderPassInfo.renderPass = m_VKRenderPassContinue;
+		RenderPassInfo.framebuffer = m_vFramebufferList[m_CurImageIndex];
+		RenderPassInfo.renderArea.offset = {0, 0};
+		RenderPassInfo.renderArea.extent = m_VKSwapImgAndViewportExtent.m_SwapImageViewport;
+		vkCmdBeginRenderPass(CommandBuffer, &RenderPassInfo, m_ThreadCount > 1 ? VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS : VK_SUBPASS_CONTENTS_INLINE);
+
+		++m_CurFramePart;
+		for(auto &LastPipe : m_vLastPipeline)
+			LastPipe = VK_NULL_HANDLE;
+	}
+
+	void BlitFrame(VkImage Destination, int Width, int Height)
+	{
+		const VkExtent2D Viewport = m_VKSwapImgAndViewportExtent.GetPresentedImageViewport();
+		VkImageBlit Region{};
+		Region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		Region.srcSubresource.layerCount = 1;
+		Region.srcOffsets[1] = {(int32_t)Viewport.width, (int32_t)Viewport.height, 1};
+		Region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		Region.dstSubresource.layerCount = 1;
+		Region.dstOffsets[1] = {Width, Height, 1};
+		const bool SameSize = Width == (int)Viewport.width && Height == (int)Viewport.height;
+		vkCmdBlitImage(GetMainGraphicCommandBuffer(), m_vSwapChainImages[m_CurImageIndex], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			Destination, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &Region, SameSize || !m_AllowsLinearBlitting ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+	}
+
+	[[nodiscard]] bool Cmd_CopyFrame(const CCommandBuffer::SCommand_CopyFrame *pCommand)
+	{
+		if(pCommand->m_Slot < 0 || (size_t)pCommand->m_Slot >= m_vTextures.size())
+			return true;
+		const auto &Texture = m_vTextures[pCommand->m_Slot];
+		if(Texture.m_Img == VK_NULL_HANDLE || Texture.m_MipMapCount != 1 || !InterruptFrame())
+			return true;
+		auto &CommandBuffer = GetMainGraphicCommandBuffer();
+		FrameImageBarrier(CommandBuffer, Texture.m_Img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+		BlitFrame(Texture.m_Img, Texture.m_Width, Texture.m_Height);
+		FrameImageBarrier(CommandBuffer, Texture.m_Img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+		ContinueFrame();
+		return true;
+	}
+
+	bool HasMemoryType(uint32_t TypeFilter, VkMemoryPropertyFlags Properties)
+	{
+		VkPhysicalDeviceMemoryProperties MemProperties;
+		vkGetPhysicalDeviceMemoryProperties(m_VKGPU, &MemProperties);
+		for(uint32_t i = 0; i < MemProperties.memoryTypeCount; i++)
+			if((TypeFilter & (1 << i)) && (MemProperties.memoryTypes[i].propertyFlags & Properties) == Properties)
+				return true;
+		return false;
+	}
+
+	void DestroyFrameRead(SFrameRead &Read)
+	{
+		// the sink may still read it, never for long
+		for(int i = 0; i < 2000 && *Read.m_pInUse; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		if(Read.m_pMapped != nullptr)
+			vkUnmapMemory(m_VKDevice, Read.m_BufferMem.m_Mem);
+		CleanBufferPair(0, Read.m_Buffer, Read.m_BufferMem);
+		if(Read.m_Image != VK_NULL_HANDLE)
+		{
+			vkDestroyImage(m_VKDevice, Read.m_Image, nullptr);
+			FreeImageMemBlock(Read.m_ImgMem);
+		}
+		Read = SFrameRead();
+	}
+
+	void DestroyFrameReads()
+	{
+		for(auto &Read : m_aFrameReads)
+			DestroyFrameRead(Read);
+	}
+
+	// the frame of this image is done (its fence was waited for): hand over the picture it brought
+	void DeliverFrameRead(size_t ImageIndex)
+	{
+		for(auto &Read : m_aFrameReads)
+		{
+			if(!Read.m_Pending || Read.m_ImageIndex != ImageIndex)
+				continue;
+			Read.m_Pending = false;
+			VkMappedMemoryRange MemRange{};
+			MemRange.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+			MemRange.memory = Read.m_BufferMem.m_Mem;
+			MemRange.size = VK_WHOLE_SIZE;
+			vkInvalidateMappedMemoryRanges(m_VKDevice, 1, &MemRange);
+			*Read.m_pInUse = true;
+			Read.m_pSink->OnFrame(Read.m_pMapped, Read.m_Width, Read.m_Height, (size_t)Read.m_Width * 4, false, Read.m_Time, Read.m_pInUse);
+		}
+	}
+
+	bool PrepareFrameRead(SFrameRead &Read, int Width, int Height)
+	{
+		if(Read.m_Image != VK_NULL_HANDLE && Read.m_Width == Width && Read.m_Height == Height)
+			return true;
+		// the frame that used it before is done, its fence was waited for
+		DestroyFrameRead(Read);
+		if(!CreateImage(Width, Height, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL, Read.m_Image, Read.m_ImgMem, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+			return false;
+		const VkDeviceSize Size = (VkDeviceSize)Width * Height * 4;
+		// cached memory: the picture is read by the processor
+		const VkMemoryPropertyFlags Cached = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+		const VkMemoryPropertyFlags Properties = HasMemoryType(~0u, Cached) ? Cached : (VkMemoryPropertyFlags)VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+		if(!CreateBuffer(Size, EMemoryBlockUsage::STAGING, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Properties, Read.m_Buffer, Read.m_BufferMem))
+			return false;
+		void *pMapped = nullptr;
+		if(vkMapMemory(m_VKDevice, Read.m_BufferMem.m_Mem, 0, VK_WHOLE_SIZE, 0, &pMapped) != VK_SUCCESS)
+			return false;
+		Read.m_pMapped = (uint8_t *)pMapped;
+		Read.m_Width = Width;
+		Read.m_Height = Height;
+		return true;
+	}
+
+	[[nodiscard]] bool Cmd_ReadFrame(const CCommandBuffer::SCommand_ReadFrame *pCommand)
+	{
+		const auto pFree = std::find_if(m_aFrameReads.begin(), m_aFrameReads.end(), [](const SFrameRead &Read) { return !Read.m_Pending && !*Read.m_pInUse; });
+		if(pFree == m_aFrameReads.end() || !InterruptFrame())
+			return true; // the sink can't keep up
+		auto &Read = *pFree;
+		if(!PrepareFrameRead(Read, pCommand->m_Width, pCommand->m_Height))
+			return false;
+		auto &CommandBuffer = GetMainGraphicCommandBuffer();
+		FrameImageBarrier(CommandBuffer, Read.m_Image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+		BlitFrame(Read.m_Image, Read.m_Width, Read.m_Height);
+		FrameImageBarrier(CommandBuffer, Read.m_Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+		VkBufferImageCopy Region{};
+		Region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		Region.imageSubresource.layerCount = 1;
+		Region.imageExtent = {(uint32_t)Read.m_Width, (uint32_t)Read.m_Height, 1};
+		vkCmdCopyImageToBuffer(CommandBuffer, Read.m_Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, Read.m_Buffer, 1, &Region);
+		VkMemoryBarrier Barrier{};
+		Barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		Barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+		vkCmdPipelineBarrier(CommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &Barrier, 0, nullptr, 0, nullptr);
+		Read.m_Pending = true;
+		Read.m_ImageIndex = m_CurImageIndex;
+		Read.m_pSink = pCommand->m_pSink;
+		Read.m_Time = pCommand->m_Time;
+		ContinueFrame();
+		return true;
+	}
+
+	[[nodiscard]] bool WaitFrame()
+	{
+		FinishRenderThreads();
+		m_LastCommandsInPipeThreadIndex = 0;
+
+		UploadNonFlushedBuffers<true>();
+
+		auto &CommandBuffer = GetMainGraphicCommandBuffer();
+		ExecuteThreadCommandBuffers(CommandBuffer);
+		m_CurFramePart = 0;
 
 		vkCmdEndRenderPass(CommandBuffer);
 
@@ -2398,6 +2625,10 @@ protected:
 			}
 		}
 
+		// Freedom, zero delay: no frame is started while the graphics card still draws the last one
+		if(g_Config.m_FcZeroDelay && QueueSubmitRes == VK_SUCCESS)
+			vkWaitForFences(m_VKDevice, 1, &m_vQueueSubmitFences[m_CurImageIndex], VK_TRUE, std::numeric_limits<uint64_t>::max());
+
 		return true;
 	}
 
@@ -2443,6 +2674,7 @@ protected:
 		}
 
 		vkWaitForFences(m_VKDevice, 1, &m_vQueueSubmitFences[m_CurImageIndex], VK_TRUE, std::numeric_limits<uint64_t>::max());
+		DeliverFrameRead(m_CurImageIndex);
 
 		// next frame
 		m_CurFrame++;
@@ -2455,6 +2687,7 @@ protected:
 			if(m_CurFrame - LastFrame > (uint64_t)m_SwapChainImageCount)
 			{
 				vkWaitForFences(m_VKDevice, 1, &m_vQueueSubmitFences[FrameImageIndex], VK_TRUE, std::numeric_limits<uint64_t>::max());
+				DeliverFrameRead(FrameImageIndex);
 				ClearFrameData(FrameImageIndex);
 				m_vImageLastFrameCheck[FrameImageIndex] = m_CurFrame;
 			}
@@ -2672,7 +2905,7 @@ protected:
 			if(!CreateTextureImage(ImageIndex, Texture.m_Img, Texture.m_ImgMem, pData, Format, Width, Height, 1, PixelSize, MipMapLevelCount))
 				return false;
 			VkFormat ImgFormat = Format;
-			VkImageView ImgView = CreateTextureImageView(Texture.m_Img, ImgFormat, VK_IMAGE_VIEW_TYPE_2D, 1, MipMapLevelCount);
+			VkImageView ImgView = CreateImageView(Texture.m_Img, ImgFormat, VK_IMAGE_VIEW_TYPE_2D, 1, MipMapLevelCount, (Flags & TextureFlag::FRAME_COPY) != 0);
 			Texture.m_ImgView = ImgView;
 			VkSampler ImgSampler = GetTextureSampler(SUPPORTED_SAMPLER_TYPE_REPEAT);
 			Texture.m_aSamplers[0] = ImgSampler;
@@ -2906,7 +3139,7 @@ protected:
 		return m_aSamplers[SamplerType];
 	}
 
-	VkImageView CreateImageView(VkImage Image, VkFormat Format, VkImageViewType ViewType, size_t Depth, size_t MipMapLevelCount)
+	VkImageView CreateImageView(VkImage Image, VkFormat Format, VkImageViewType ViewType, size_t Depth, size_t MipMapLevelCount, bool Opaque = false)
 	{
 		VkImageViewCreateInfo ViewCreateInfo{};
 		ViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -2918,6 +3151,8 @@ protected:
 		ViewCreateInfo.subresourceRange.levelCount = MipMapLevelCount;
 		ViewCreateInfo.subresourceRange.baseArrayLayer = 0;
 		ViewCreateInfo.subresourceRange.layerCount = Depth;
+		if(Opaque) // Freedom: the alpha of a frame means nothing
+			ViewCreateInfo.components.a = VK_COMPONENT_SWIZZLE_ONE;
 
 		VkImageView ImageView;
 		if(vkCreateImageView(m_VKDevice, &ViewCreateInfo, nullptr, &ImageView) != VK_SUCCESS)
@@ -4492,7 +4727,7 @@ public:
 		{
 			for(size_t i = 0; i < m_SwapChainImageCount; ++i)
 			{
-				if(!CreateImage(m_VKSwapImgAndViewportExtent.m_SwapImageViewport.width, m_VKSwapImgAndViewportExtent.m_SwapImageViewport.height, 1, 1, m_VKSurfFormat.format, VK_IMAGE_TILING_OPTIMAL, m_vSwapChainMultiSamplingImages[i].m_Image, m_vSwapChainMultiSamplingImages[i].m_ImgMem, VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
+				if(!CreateImage(m_VKSwapImgAndViewportExtent.m_SwapImageViewport.width, m_VKSwapImgAndViewportExtent.m_SwapImageViewport.height, 1, 1, m_VKSurfFormat.format, VK_IMAGE_TILING_OPTIMAL, m_vSwapChainMultiSamplingImages[i].m_Image, m_vSwapChainMultiSamplingImages[i].m_ImgMem, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
 					return false;
 				m_vSwapChainMultiSamplingImages[i].m_ImgView = CreateImageView(m_vSwapChainMultiSamplingImages[i].m_Image, m_VKSurfFormat.format, VK_IMAGE_VIEW_TYPE_2D, 1, 1);
 			}
@@ -4518,15 +4753,22 @@ public:
 
 	[[nodiscard]] bool CreateRenderPass(bool ClearAttachments)
 	{
+		return CreateRenderPassImpl(ClearAttachments, false, m_VKRenderPass) &&
+		       CreateRenderPassImpl(false, true, m_VKRenderPassContinue);
+	}
+
+	// Continue (Freedom): goes on with a frame that was interrupted for a copy, keeps the picture
+	[[nodiscard]] bool CreateRenderPassImpl(bool ClearAttachments, bool Continue, VkRenderPass &RenderPass)
+	{
 		bool HasMultiSamplingTargets = HasMultiSampling();
 		VkAttachmentDescription MultiSamplingColorAttachment{};
 		MultiSamplingColorAttachment.format = m_VKSurfFormat.format;
 		MultiSamplingColorAttachment.samples = GetSampleCount();
-		MultiSamplingColorAttachment.loadOp = ClearAttachments ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-		MultiSamplingColorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		MultiSamplingColorAttachment.loadOp = Continue ? VK_ATTACHMENT_LOAD_OP_LOAD : (ClearAttachments ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+		MultiSamplingColorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // Freedom: the frame may be continued
 		MultiSamplingColorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		MultiSamplingColorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-		MultiSamplingColorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		MultiSamplingColorAttachment.initialLayout = Continue ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
 		MultiSamplingColorAttachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
 		VkAttachmentDescription ColorAttachment{};
@@ -4537,6 +4779,11 @@ public:
 		ColorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		ColorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		ColorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		if(Continue)
+		{
+			ColorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+			ColorAttachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+		}
 		ColorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
 		VkAttachmentReference MultiSamplingColorAttachmentRef{};
@@ -4564,6 +4811,11 @@ public:
 		Dependency.srcAccessMask = 0;
 		Dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 		Dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		if(Continue)
+		{
+			Dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			Dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		}
 
 		VkRenderPassCreateInfo CreateRenderPassInfo{};
 		CreateRenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -4574,7 +4826,7 @@ public:
 		CreateRenderPassInfo.dependencyCount = 1;
 		CreateRenderPassInfo.pDependencies = &Dependency;
 
-		if(vkCreateRenderPass(m_VKDevice, &CreateRenderPassInfo, nullptr, &m_VKRenderPass) != VK_SUCCESS)
+		if(vkCreateRenderPass(m_VKDevice, &CreateRenderPassInfo, nullptr, &RenderPass) != VK_SUCCESS)
 		{
 			SetError(EGfxErrorType::GFX_ERROR_TYPE_INIT, "Creating the render pass failed.");
 			return false;
@@ -4586,6 +4838,9 @@ public:
 	void DestroyRenderPass()
 	{
 		vkDestroyRenderPass(m_VKDevice, m_VKRenderPass, nullptr);
+		if(m_VKRenderPassContinue != VK_NULL_HANDLE)
+			vkDestroyRenderPass(m_VKDevice, m_VKRenderPassContinue, nullptr);
+		m_VKRenderPassContinue = VK_NULL_HANDLE;
 	}
 
 	[[nodiscard]] bool CreateFramebuffers()
@@ -5400,11 +5655,11 @@ public:
 			m_vHelperThreadDrawCommandBuffers.resize(m_ThreadCount);
 			for(auto &ThreadDrawCommandBuffers : m_vvThreadDrawCommandBuffers)
 			{
-				ThreadDrawCommandBuffers.resize(m_SwapChainImageCount);
+				ThreadDrawCommandBuffers.resize(m_SwapChainImageCount * MAX_FRAME_PARTS);
 			}
 			for(auto &UsedThreadDrawCommandBuffer : m_vvUsedThreadDrawCommandBuffer)
 			{
-				UsedThreadDrawCommandBuffer.resize(m_SwapChainImageCount, false);
+				UsedThreadDrawCommandBuffer.resize(m_SwapChainImageCount * MAX_FRAME_PARTS, false);
 			}
 		}
 		m_vMemoryCommandBuffers.resize(m_SwapChainImageCount);
@@ -5559,6 +5814,8 @@ public:
 		m_SpriteMultiPushPipeline.Destroy(m_VKDevice);
 		m_QuadPipeline.Destroy(m_VKDevice);
 		m_QuadGroupedPipeline.Destroy(m_VKDevice);
+
+		DestroyFrameReads();
 
 		DestroyFramebuffers();
 
@@ -6375,10 +6632,10 @@ public:
 		}
 		else
 		{
-			auto &DrawCommandBuffer = m_vvThreadDrawCommandBuffers[RenderThreadIndex][m_CurImageIndex];
-			if(!m_vvUsedThreadDrawCommandBuffer[RenderThreadIndex][m_CurImageIndex])
+			auto &DrawCommandBuffer = m_vvThreadDrawCommandBuffers[RenderThreadIndex][ThreadBufferIndex()];
+			if(!m_vvUsedThreadDrawCommandBuffer[RenderThreadIndex][ThreadBufferIndex()])
 			{
-				m_vvUsedThreadDrawCommandBuffer[RenderThreadIndex][m_CurImageIndex] = true;
+				m_vvUsedThreadDrawCommandBuffer[RenderThreadIndex][ThreadBufferIndex()] = true;
 
 				vkResetCommandBuffer(DrawCommandBuffer, VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
 
@@ -7782,9 +8039,9 @@ public:
 				}
 				m_vvThreadCommandLists[ThreadIndex].clear();
 
-				if(!HasErrorFromCmd && m_vvUsedThreadDrawCommandBuffer[ThreadIndex + 1][m_CurImageIndex])
+				if(!HasErrorFromCmd && m_vvUsedThreadDrawCommandBuffer[ThreadIndex + 1][ThreadBufferIndex()])
 				{
-					auto &GraphicThreadCommandBuffer = m_vvThreadDrawCommandBuffers[ThreadIndex + 1][m_CurImageIndex];
+					auto &GraphicThreadCommandBuffer = m_vvThreadDrawCommandBuffers[ThreadIndex + 1][ThreadBufferIndex()];
 					vkEndCommandBuffer(GraphicThreadCommandBuffer);
 				}
 			}

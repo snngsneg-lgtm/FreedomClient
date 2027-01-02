@@ -19,9 +19,11 @@ constexpr int CMD_BUFFER_CMD_BUFFER_SIZE = 1024 * 256;
 namespace TextureFlag
 {
 	inline constexpr uint32_t NO_MIPMAPS = 1 << 0;
+	inline constexpr uint32_t KEEP_SIZE = 1 << 5; // Freedom
 	inline constexpr uint32_t TO_3D_TEXTURE = 1 << 1;
 	inline constexpr uint32_t TO_2D_ARRAY_TEXTURE = 1 << 2;
 	inline constexpr uint32_t NO_2D_TEXTURE = 1 << 3;
+	inline constexpr uint32_t FRAME_COPY = 1 << 4; // Freedom: always opaque, gets copies of the frame
 };
 
 enum class EPrimitiveType
@@ -167,6 +169,10 @@ public:
 		// in Android a window that minimizes gets destroyed
 		CMD_WINDOW_CREATE_NTF,
 		CMD_WINDOW_DESTROY_NTF,
+
+		// Freedom
+		CMD_COPY_FRAME, // the frame so far into a texture
+		CMD_READ_FRAME, // the frame so far, scaled, to the memory (arrives later)
 
 		CMD_COUNT,
 	};
@@ -474,6 +480,25 @@ public:
 			SCommand(CMD_SWAP) {}
 	};
 
+	// Freedom
+	struct SCommand_CopyFrame : public SCommand
+	{
+		SCommand_CopyFrame() :
+			SCommand(CMD_COPY_FRAME) {}
+		int m_Slot;
+	};
+
+	// Freedom
+	struct SCommand_ReadFrame : public SCommand
+	{
+		SCommand_ReadFrame() :
+			SCommand(CMD_READ_FRAME) {}
+		IGraphics::IFrameSink *m_pSink;
+		int m_Width;
+		int m_Height;
+		int64_t m_Time;
+	};
+
 	struct SCommand_VSync : public SCommand
 	{
 		SCommand_VSync() :
@@ -717,6 +742,9 @@ public:
 	virtual void RunBufferSingleThreadedUnsafe(CCommandBuffer *pBuffer) = 0;
 	virtual bool IsIdle() const = 0;
 	virtual void WaitForIdle() = 0;
+	// Freedom: time_get() when the last buffer was done
+	virtual int64_t LastBufferEndTime() const { return 0; }
+	virtual bool IsFrameCopyBottomUp() const { return false; }
 
 	virtual bool GetDriverVersion(EGraphicsDriverAgeType DriverAgeType, int &Major, int &Minor, int &Patch, const char *&pName, EBackendType BackendType) = 0;
 	// checks if the current values of the config are a graphics modern API
@@ -897,6 +925,12 @@ class CGraphics_Threaded : public IEngineGraphics
 	}
 
 	void KickCommandBuffer();
+
+	// Freedom, zero delay: how long a frame takes here and in the graphics thread
+	int64_t m_FrameStartTime = 0;
+	int64_t m_FrameKickTime = 0;
+	float m_AvgFrameMainTime = 0.0f;
+	float m_AvgFrameGraphicsTime = 0.0f;
 
 	void AddBackEndWarningIfExists();
 
@@ -1257,6 +1291,12 @@ public:
 	void InsertSignal(CSemaphore *pSemaphore) override;
 	bool IsIdle() const override;
 	void WaitForIdle() override;
+
+	// Freedom
+	void CopyFrameToTexture(CTextureHandle Texture) override;
+	bool IsFrameCopyBottomUp() const override;
+	void ReadFrame(IFrameSink *pSink, int Width, int Height, int64_t Time) override;
+	void WaitForLowLatency() override;
 
 	void AddWarning(const SWarning &Warning);
 	std::optional<SWarning> CurrentWarning() override;

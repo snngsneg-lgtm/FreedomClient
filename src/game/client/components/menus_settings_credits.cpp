@@ -9,11 +9,13 @@
 #include <game/client/ui_scrollregion.h>
 #include <game/client/gameclient.h>
 #include <game/client/components/bestclient/ui_theme/ui_font.h>
+#include <game/client/components/freedomclient/menu_theme.h>
 #include <game/client/components/hud_layout.h>
 #include <game/client/components/tclient/inputs.h>
 #include <game/localization.h>
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <array>
 #include <string>
@@ -456,6 +458,10 @@ void CMenus::RenderSettingsFreedomClient(CUIRect MainView)
 	MainView.HSplitTop(MarginSmall, nullptr, &MainView);
 	MainView.HSplitTop(LineSize, &Row, &MainView);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_BcInputDebounce, FreedomText("Инпут дебаунс", "Input Debounce"), &g_Config.m_BcInputDebounce, &Row, LineSize);
+	s_ScrollRegion.AddRect(Row);
+	MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+	MainView.HSplitTop(LineSize, &Row, &MainView);
+	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcZeroDelay, "Zero Delay", &g_Config.m_FcZeroDelay, &Row, LineSize);
 	s_ScrollRegion.AddRect(Row);
 	if(g_Config.m_TcFastInput && g_Config.m_TcFastInputMode == TC_INPUT_MODE_FAST && !g_Config.m_ClSubTickAiming)
 	{
@@ -1191,6 +1197,48 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		Ui()->DoLabel(&Label, FreedomText("Вид меню", "Menu look"), 20.0f, TEXTALIGN_ML);
 		Right.HSplitTop(LineSize, &Row, &Right);
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcMenuRedesign, FreedomText("Редизайн меню", "Menu redesign"), &g_Config.m_FcMenuRedesign, &Row, LineSize);
+		if(g_Config.m_FcMenuRedesign)
+		{
+			// the styles as little pictures
+			static CButtonContainer s_aStyleButtons[MenuTheme::NUM_STYLES];
+			const char *apStyles[MenuTheme::NUM_STYLES] = {FreedomText("Стекло", "Glass"), FreedomText("Плоский", "Flat"), FreedomText("Контур", "Frames"), FreedomText("Линия", "Lines")};
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			Right.HSplitTop(62.0f, &Row, &Right);
+			const float StyleW = (Row.w - (MenuTheme::NUM_STYLES - 1) * 6.0f) / MenuTheme::NUM_STYLES;
+			for(int i = 0; i < MenuTheme::NUM_STYLES; ++i)
+			{
+				CUIRect StyleButton, Preview, Name;
+				Row.VSplitLeft(StyleW, &StyleButton, &Row);
+				Row.VSplitLeft(6.0f, nullptr, &Row);
+				StyleButton.HSplitBottom(15.0f, &Preview, &Name);
+				const bool Selected = g_Config.m_FcMenuStyle == i;
+				const float Hover = Ui()->HoverAnimation(&s_aStyleButtons[i], Ui()->HotItem() == &s_aStyleButtons[i]);
+				MenuTheme::DrawPreview(Preview, i);
+				Preview.DrawFrame(MenuTheme::Map(ColorRGBA(1.0f, 1.0f, 1.0f, Selected ? 0.95f : 0.18f + 0.3f * Hover)), 5.0f);
+				TextRender()->TextColor(1.0f, 1.0f, 1.0f, Selected ? 1.0f : 0.6f + 0.3f * Hover);
+				Ui()->DoLabel(&Name, apStyles[i], 11.0f, TEXTALIGN_MC);
+				TextRender()->TextColor(TextRender()->DefaultTextColor());
+				if(Ui()->DoButtonLogic(&s_aStyleButtons[i], Selected, &StyleButton, BUTTONFLAG_LEFT))
+					g_Config.m_FcMenuStyle = i;
+			}
+			Right.HSplitTop(6.0f, nullptr, &Right);
+			static CButtonContainer s_aColorResets[4];
+			const auto MenuColor = [&](int Index, const char *pLabel, unsigned *pColor, unsigned Default) {
+				DoLine_ColorPicker(&s_aColorResets[Index], 25.0f, 13.0f, 2.0f, &Right, pLabel, pColor, color_cast<ColorRGBA>(ColorHSLA(Default)), false);
+			};
+			MenuColor(0, FreedomText("Фон", "Background"), &g_Config.m_FcMenuColorBackground, DefaultConfig::FcMenuColorBackground);
+			MenuColor(1, FreedomText("Панели", "Panels"), &g_Config.m_FcMenuColorPanel, DefaultConfig::FcMenuColorPanel);
+			MenuColor(2, FreedomText("Кнопки", "Buttons"), &g_Config.m_FcMenuColorAccent, DefaultConfig::FcMenuColorAccent);
+			MenuColor(3, FreedomText("Текст", "Text"), &g_Config.m_FcMenuColorText, DefaultConfig::FcMenuColorText);
+			if(!MenuTheme::HasUsualColors())
+			{
+				static CButtonContainer s_UsualColors;
+				Right.HSplitTop(4.0f, nullptr, &Right);
+				Right.HSplitTop(22.0f, &Row, &Right);
+				if(DoButton_Menu(&s_UsualColors, FreedomText("Вернуть чёрно-белые", "Back to black and white"), 0, &Row, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+					MenuTheme::SetUsualColors();
+			}
+		}
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
 
@@ -1288,16 +1336,6 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 		}
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
-	// Invisible hook: no hook chain and no hook head
-	{
-		const float StartY = Right.y;
-		Right.HSplitTop(28.0f, &Label, &Right);
-		Ui()->DoLabel(&Label, FreedomText("Хук", "Hook"), 20.0f, TEXTALIGN_ML);
-		Right.HSplitTop(LineSize, &Row, &Right);
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcInvisibleHook, FreedomText("Невидимый хук", "Invisible hook"), &g_Config.m_FcInvisibleHook, &Row, LineSize);
-		EndFreedomSection(s_RightColumn, Right, StartY);
-	}
-
 	// Anti-ignore: a red "!" above your tee when someone mentions you in the chat
 	{
 		const float StartY = Right.y;
@@ -1310,6 +1348,36 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 			Right.HSplitTop(LineSize, &Row, &Right);
 			Ui()->DoScrollbarOption(&g_Config.m_FcAntiIgnoreTime, &g_Config.m_FcAntiIgnoreTime, &Row, FreedomText("Время", "Time"), 1, 15, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
 		}
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
+
+	// Motion blur: of the game and of the background alone, the strength can be typed in
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Моушн блюр", "Motion Blur"), 20.0f, TEXTALIGN_ML);
+		static CLineInputNumber s_BlurInput, s_SmoothInput;
+		const auto StrengthRow = [&](int *pOption, CLineInputNumber &NumberInput) {
+			CUIRect Edit;
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Row.VSplitRight(46.0f, &Row, &Edit);
+			Row.VSplitRight(6.0f, &Row, nullptr);
+			Edit.HMargin(2.0f, &Edit);
+			Ui()->DoScrollbarOption(pOption, pOption, &Row, FreedomText("Сила", "Strength"), 0, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
+			if(!NumberInput.IsActive() && (NumberInput.IsEmpty() || NumberInput.GetInteger() != *pOption))
+				NumberInput.SetInteger(*pOption);
+			if(Ui()->DoEditBox(&NumberInput, &Edit, 13.0f))
+				*pOption = std::clamp(NumberInput.GetInteger(), 0, 100);
+			Right.HSplitTop(4.0f, nullptr, &Right);
+		};
+		Right.HSplitTop(LineSize, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcMotionBlur, FreedomText("Моушн блюр в игре", "Motion blur of the game"), &g_Config.m_FcMotionBlur, &Row, LineSize);
+		if(g_Config.m_FcMotionBlur)
+			StrengthRow(&g_Config.m_FcMotionBlurStrength, s_BlurInput);
+		Right.HSplitTop(LineSize, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcBgSmooth, FreedomText("Плавность фона", "Smooth background"), &g_Config.m_FcBgSmooth, &Row, LineSize);
+		if(g_Config.m_FcBgSmooth)
+			StrengthRow(&g_Config.m_FcBgSmoothStrength, s_SmoothInput);
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}
 
@@ -1368,6 +1436,8 @@ void CMenus::RenderFreedomVisualsTab(CUIRect MainView)
 			Right.HSplitTop(4.0f, nullptr, &Right);
 			Right.HSplitTop(LineSize, &Row, &Right);
 			Ui()->DoScrollbarOption(&g_Config.m_FcFxAmount, &g_Config.m_FcFxAmount, &Row, FreedomText("Количество", "Amount"), 10, 300, &CUi::ms_LinearScrollbarScale, 0, "%");
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcFxSize, &g_Config.m_FcFxSize, &Row, FreedomText("Размер", "Size"), 25, 300, &CUi::ms_LinearScrollbarScale, 0, "%");
 			Right.HSplitTop(LineSize, &Row, &Right);
 			// rain does not lie anywhere: its speed instead
 			if(g_Config.m_FcFxType == 4)
@@ -1748,6 +1818,137 @@ void CMenus::RenderFreedomToolsTab(CUIRect MainView)
 			}
 			Right.HSplitTop(20.0f, &Label, &Right);
 			Ui()->DoLabel(&Label, FreedomText("Сохраняется демкой: смотреть в Демо", "Saved as a demo: watch it in Demos"), 11.0f, TEXTALIGN_ML);
+		}
+		EndFreedomSection(s_RightColumn, Right, StartY);
+	}
+	// Clips: the last seconds as a video with sound (like Medal)
+	if(CClipRecorder::IsSupported())
+	{
+		const float StartY = Right.y;
+		Right.HSplitTop(28.0f, &Label, &Right);
+		Ui()->DoLabel(&Label, FreedomText("Клипы", "Clips"), 20.0f, TEXTALIGN_ML);
+		Right.HSplitTop(LineSize, &Row, &Right);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_FcClips, FreedomText("Записывать клипы (mp4)", "Record clips (mp4)"), &g_Config.m_FcClips, &Row, LineSize);
+		if(g_Config.m_FcClips)
+		{
+			const CClipRecorder::CSettings Clip = GameClient()->m_Clips.WantedSettings();
+			Right.HSplitTop(LineSize, &Row, &Right);
+			Ui()->DoScrollbarOption(&g_Config.m_FcClipsLength, &g_Config.m_FcClipsLength, &Row, FreedomText("Последние", "The last"), 5, 300, &CUi::ms_LinearScrollbarScale, 0, FreedomText(" сек", "s"));
+			Right.HSplitTop(4.0f, nullptr, &Right);
+			static CButtonContainer s_ClipReader, s_ClipClear;
+			DoLine_KeyReader(Right, s_ClipReader, s_ClipClear, FreedomText("Клавиша сохранения", "Save key"), "fc_clip_save");
+
+			// a row of buttons, one of them is chosen
+			const auto Choice = [&](const char *pLabel, CButtonContainer *pButtons, const char *const *ppNames, const int *pValues, int Num, int *pOption, const char *pLastTooltip = nullptr) {
+				Right.HSplitTop(4.0f, nullptr, &Right);
+				Right.HSplitTop(22.0f, &Row, &Right);
+				CUIRect ChoiceLabel;
+				Row.VSplitLeft(Row.w * 0.3f, &ChoiceLabel, &Row);
+				Ui()->DoLabel(&ChoiceLabel, pLabel, 13.0f, TEXTALIGN_ML);
+				const float ButtonW = (Row.w - (Num - 1) * 4.0f) / Num;
+				for(int i = 0; i < Num; ++i)
+				{
+					CUIRect ChoiceButton;
+					Row.VSplitLeft(ButtonW, &ChoiceButton, &Row);
+					Row.VSplitLeft(4.0f, nullptr, &Row);
+					if(DoButton_Menu(&pButtons[i], ppNames[i], *pOption == pValues[i], &ChoiceButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+						*pOption = pValues[i];
+					if(pLastTooltip && i == Num - 1)
+						GameClient()->m_Tooltips.DoToolTip(&pButtons[i], &ChoiceButton, pLastTooltip);
+				}
+			};
+			static CButtonContainer s_aHeightButtons[4], s_aFpsButtons[2], s_aQualityButtons[3], s_aFormatButtons[2];
+			static const int s_aHeights[4] = {720, 1080, 1440, 2160}, s_aFps[2] = {30, 60}, s_aQualities[3] = {0, 1, 2}, s_aFormats[2] = {0, 1};
+			const char *apHeights[4] = {"720p", "1080p", "1440p", "4K"}, *apFps[2] = {"30 FPS", "60 FPS"}, *apFormats[2] = {"H.264", "AV1"};
+			const char *apQualities[3] = {FreedomText("Лёгкий", "Small"), FreedomText("Средний", "Medium"), FreedomText("Высокий", "High")};
+			Choice(FreedomText("Разрешение", "Resolution"), s_aHeightButtons, apHeights, s_aHeights, 4, &g_Config.m_FcClipsHeight);
+			Choice(FreedomText("Кадры", "Frames"), s_aFpsButtons, apFps, s_aFps, 2, &g_Config.m_FcClipsFps);
+			Choice(FreedomText("Качество", "Quality"), s_aQualityButtons, apQualities, s_aQualities, 3, &g_Config.m_FcClipsQuality);
+			if(CClipRecorder::CanAv1())
+				Choice(FreedomText("Формат", "Format"), s_aFormatButtons, apFormats, s_aFormats, 2, &g_Config.m_FcClipsAv1, FreedomText("Файлы на треть меньше. Видны в Discord и браузере, но открываются не в каждом видеоредакторе", "Files are a third smaller. Discord and browsers show them, but not every video editor opens them"));
+			char aSize[64];
+			str_format(aSize, sizeof(aSize), FreedomText("Размер файла: около %d МБ", "File size: about %d MB"), (int)std::ceil(CClipRecorder::FileSize(Clip, g_Config.m_FcClipsLength)));
+			Right.HSplitTop(20.0f, &Label, &Right);
+			Ui()->DoLabel(&Label, aSize, 11.0f, TEXTALIGN_ML);
+
+			// the sound: what is recorded and how loud it is
+			const auto SoundRow = [&](const char *pLabel, int *pEnabled, int *pVolume, int Max) {
+				Right.HSplitTop(LineSize, &Row, &Right);
+				CUIRect CheckBox, Slider, Value;
+				Row.VSplitLeft(Row.w * 0.5f, &CheckBox, &Slider);
+				DoButton_CheckBoxAutoVMarginAndSet(pEnabled, pLabel, pEnabled, &CheckBox, LineSize);
+				if(!*pEnabled)
+					return;
+				Slider.VSplitRight(42.0f, &Slider, &Value);
+				*pVolume = CUi::ms_LinearScrollbarScale.ToAbsolute(Ui()->DoScrollbarH(pVolume, &Slider, CUi::ms_LinearScrollbarScale.ToRelative(*pVolume, 0, Max)), 0, Max);
+				char aValue[16];
+				str_format(aValue, sizeof(aValue), "%d%%", *pVolume);
+				Ui()->DoLabel(&Value, aValue, 12.0f, TEXTALIGN_MR);
+			};
+			SoundRow(FreedomText("Звук игры", "Game"), &g_Config.m_FcClipsGame, &g_Config.m_FcClipsGameVolume, 200);
+#if defined(CONF_FAMILY_WINDOWS)
+			SoundRow(FreedomText("Рабочий стол", "Desktop"), &g_Config.m_FcClipsDesktop, &g_Config.m_FcClipsDesktopVolume, 200);
+#endif
+			SoundRow(FreedomText("Микрофон", "Microphone"), &g_Config.m_FcClipsMic, &g_Config.m_FcClipsMicVolume, 300);
+			if(g_Config.m_FcClipsMic)
+			{
+				static std::vector<std::string> s_vMics;
+				static int64_t s_MicsTime = 0;
+				if(s_MicsTime == 0 || time_get() - s_MicsTime > 5 * time_freq())
+				{
+					s_vMics = CClipRecorder::Microphones();
+					s_MicsTime = time_get();
+				}
+				static std::vector<const char *> s_vpMicNames;
+				s_vpMicNames.assign(1, FreedomText("Микрофон по умолчанию", "Default microphone"));
+				int Selected = g_Config.m_FcClipsMicDevice[0] == '\0' ? 0 : -1;
+				for(const std::string &Mic : s_vMics)
+				{
+					if(str_comp(Mic.c_str(), g_Config.m_FcClipsMicDevice) == 0)
+						Selected = (int)s_vpMicNames.size();
+					s_vpMicNames.push_back(Mic.c_str());
+				}
+				if(Selected < 0) // unplugged at the moment
+				{
+					Selected = (int)s_vpMicNames.size();
+					s_vpMicNames.push_back(g_Config.m_FcClipsMicDevice);
+				}
+				Right.HSplitTop(2.0f, nullptr, &Right);
+				Right.HSplitTop(22.0f, &Row, &Right);
+				static CUi::SDropDownState s_MicState;
+				static CScrollRegion s_MicScrollRegion;
+				s_MicState.m_SelectionPopupContext.m_pScrollRegion = &s_MicScrollRegion;
+				const int NewSelected = Ui()->DoDropDown(&Row, Selected, s_vpMicNames.data(), s_vpMicNames.size(), s_MicState);
+				if(NewSelected != Selected && NewSelected == 0)
+					g_Config.m_FcClipsMicDevice[0] = '\0';
+				else if(NewSelected != Selected && NewSelected > 0 && NewSelected <= (int)s_vMics.size())
+					str_copy(g_Config.m_FcClipsMicDevice, s_vMics[NewSelected - 1].c_str());
+
+				// how loud it is right now
+				static float s_MicLevel = 0.0f;
+				s_MicLevel = std::max(CClipRecorder::Get().Peak(CClipRecorder::SOURCE_MIC), s_MicLevel - Client()->RenderFrameTime() * 1.5f);
+				Right.HSplitTop(5.0f, nullptr, &Right);
+				Right.HSplitTop(4.0f, &Row, &Right);
+				Row.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.12f), IGraphics::CORNER_ALL, 2.0f);
+				Row.w *= std::sqrt(std::clamp(s_MicLevel, 0.0f, 1.0f));
+				if(Row.w > 4.0f)
+					Row.Draw(s_MicLevel > 0.95f ? ColorRGBA(1.0f, 0.4f, 0.35f, 0.9f) : ColorRGBA(0.45f, 0.9f, 0.55f, 0.9f), IGraphics::CORNER_ALL, 2.0f);
+			}
+
+			Right.HSplitTop(8.0f, nullptr, &Right);
+			Right.HSplitTop(22.0f, &Row, &Right);
+			CUIRect SaveButton, FolderButton;
+			Row.VSplitMid(&SaveButton, &FolderButton, 6.0f);
+			static CButtonContainer s_ClipSave, s_ClipFolder;
+			if(DoButton_Menu(&s_ClipSave, FreedomText("Сохранить сейчас", "Save now"), 0, &SaveButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+				GameClient()->m_Clips.Save();
+			if(DoButton_Menu(&s_ClipFolder, FreedomText("Открыть папку", "Open folder"), 0, &FolderButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f))
+			{
+				Storage()->CreateFolder(CClips::FOLDER, IStorage::TYPE_SAVE);
+				char aPath[IO_MAX_PATH_LENGTH];
+				Storage()->GetCompletePath(IStorage::TYPE_SAVE, CClips::FOLDER, aPath, sizeof(aPath));
+				Client()->ViewFile(aPath);
+			}
 		}
 		EndFreedomSection(s_RightColumn, Right, StartY);
 	}

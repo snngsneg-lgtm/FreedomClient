@@ -69,7 +69,14 @@ void CCommandProcessorFragment_SDL::Cmd_Shutdown(const SCommand_Shutdown *pComma
 void CCommandProcessorFragment_SDL::Cmd_Swap(const CCommandBuffer::SCommand_Swap *pCommand)
 {
 	if(m_GLContext)
+	{
 		SDL_GL_SwapWindow(m_pWindow);
+#if !defined(CONF_BACKEND_OPENGL_ES) && !defined(CONF_HEADLESS_CLIENT)
+		// Freedom, zero delay: no frame is started while the graphics card still draws the last one
+		if(g_Config.m_FcZeroDelay)
+			glFinish();
+#endif
+	}
 }
 
 void CCommandProcessorFragment_SDL::Cmd_VSync(const CCommandBuffer::SCommand_VSync *pCommand)

@@ -477,6 +477,7 @@ bool CCommandProcessorFragment_OpenGL3_3::Cmd_Init(const SCommand_Init *pCommand
 void CCommandProcessorFragment_OpenGL3_3::Cmd_Shutdown(const SCommand_Shutdown *pCommand)
 {
 	glUseProgram(0);
+	DestroyFrameReads(); // Freedom
 
 	m_pPrimitiveProgram->DeleteProgram();
 	m_pPrimitiveProgramTextured->DeleteProgram();
@@ -535,6 +536,15 @@ void CCommandProcessorFragment_OpenGL3_3::Cmd_Shutdown(const SCommand_Shutdown *
 	}
 
 	m_vBufferContainers.clear();
+	for(size_t i = 0; i < m_vBufferObjectContainers.size(); ++i)
+		DestroySpareContainer(i);
+	DestroySpareBuffers(0);
+	if(!m_vNewBufferIds.empty())
+		glDeleteBuffers((GLsizei)m_vNewBufferIds.size(), m_vNewBufferIds.data());
+	if(!m_vNewVertArrayIds.empty())
+		glDeleteVertexArrays((GLsizei)m_vNewVertArrayIds.size(), m_vNewVertArrayIds.data());
+	m_vNewBufferIds.clear();
+	m_vNewVertArrayIds.clear();
 }
 
 void CCommandProcessorFragment_OpenGL3_3::TextureUpdate(int Slot, int X, int Y, int Width, int Height, int GLFormat, uint8_t *pTexData)
@@ -623,7 +633,11 @@ void CCommandProcessorFragment_OpenGL3_3::TextureCreate(int Slot, int Width, int
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 			glSamplerParameteri(m_vTextures[Slot].m_Sampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 			glSamplerParameteri(m_vTextures[Slot].m_Sampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexImage2D(GL_TEXTURE_2D, 0, GLStoreFormat, Width, Height, 0, GLFormat, GL_UNSIGNED_BYTE, pTexData);
+			// Freedom: copies of the frame are opaque, whatever the frame has as alpha
+			if(Flags & TextureFlag::FRAME_COPY)
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, Width, Height, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+			else
+				glTexImage2D(GL_TEXTURE_2D, 0, GLStoreFormat, Width, Height, 0, GLFormat, GL_UNSIGNED_BYTE, pTexData);
 		}
 	}
 	else
@@ -851,24 +865,92 @@ void CCommandProcessorFragment_OpenGL3_3::Cmd_RenderTex3D(const CCommandBuffer::
 	};
 }
 
+TWGLuint CCommandProcessorFragment_OpenGL3_3::NewBufferId()
+{
+	if(m_vNewBufferIds.empty())
+	{
+		m_vNewBufferIds.resize(64);
+		glGenBuffers((GLsizei)m_vNewBufferIds.size(), m_vNewBufferIds.data());
+	}
+	const TWGLuint Id = m_vNewBufferIds.back();
+	m_vNewBufferIds.pop_back();
+	return Id;
+}
+
+TWGLuint CCommandProcessorFragment_OpenGL3_3::NewVertArrayId()
+{
+	if(m_vNewVertArrayIds.empty())
+	{
+		m_vNewVertArrayIds.resize(64);
+		glGenVertexArrays((GLsizei)m_vNewVertArrayIds.size(), m_vNewVertArrayIds.data());
+	}
+	const TWGLuint Id = m_vNewVertArrayIds.back();
+	m_vNewVertArrayIds.pop_back();
+	return Id;
+}
+
+void CCommandProcessorFragment_OpenGL3_3::DestroySpareContainer(int BufferIndex)
+{
+	SBufferContainer &Container = m_vBufferObjectContainers[BufferIndex];
+	if(Container.m_VertArrayId != 0)
+		glDeleteVertexArrays(1, &Container.m_VertArrayId);
+	Container = SBufferContainer();
+}
+
+bool CCommandProcessorFragment_OpenGL3_3::KeepBuffer(int BufferIndex, SBufferContainer &Container)
+{
+	const size_t Size = m_vBufferObjectSizes[BufferIndex];
+	if(Size == 0 || Size > ((size_t)1 << MAX_SPARE_SIZE_BITS) || Container.m_VertArrayId == 0)
+		return false;
+	int SizeBits = 0;
+	while(((size_t)2 << SizeBits) <= Size)
+		++SizeBits;
+	m_vBufferObjectSizes[BufferIndex] = 0;
+	m_avSpareBuffers[SizeBits].push_back({m_vBufferObjectIndices[BufferIndex], std::move(Container), m_NumCommandBuffers});
+	return true;
+}
+
+void CCommandProcessorFragment_OpenGL3_3::DestroySpareBuffers(uint64_t UnusedFor)
+{
+	for(auto &vSpareBuffers : m_avSpareBuffers)
+	{
+		while(!vSpareBuffers.empty() && m_NumCommandBuffers - vSpareBuffers.front().m_LastUse >= UnusedFor)
+		{
+			glDeleteVertexArrays(1, &vSpareBuffers.front().m_Container.m_VertArrayId);
+			glDeleteBuffers(1, &vSpareBuffers.front().m_BufferId);
+			vSpareBuffers.pop_front();
+		}
+	}
+}
+
+void CCommandProcessorFragment_OpenGL3_3::StartCommands(size_t CommandCount, size_t EstimatedRenderCallCount)
+{
+	CCommandProcessorFragment_OpenGL::StartCommands(CommandCount, EstimatedRenderCallCount);
+	if(m_NumCommandBuffers % 256 == 0)
+		DestroySpareBuffers(SPARE_LIFETIME);
+}
+
 void CCommandProcessorFragment_OpenGL3_3::DestroyBufferContainer(int Index, bool DeleteBOs)
 {
 	SBufferContainer &BufferContainer = m_vBufferContainers[Index];
-	if(BufferContainer.m_VertArrayId != 0)
-		glDeleteVertexArrays(1, &BufferContainer.m_VertArrayId);
-
-	// all buffer objects can deleted automatically, so the program doesn't need to deal with them (e.g. causing crashes because of driver bugs)
-	if(DeleteBOs)
+	const int VertBufferId = BufferContainer.m_ContainerInfo.m_VertBufferBindingIndex;
+	if(!DeleteBOs || VertBufferId == -1 || !KeepBuffer(VertBufferId, BufferContainer))
 	{
-		int VertBufferId = BufferContainer.m_ContainerInfo.m_VertBufferBindingIndex;
-		if(VertBufferId != -1)
+		if(BufferContainer.m_VertArrayId != 0)
+			glDeleteVertexArrays(1, &BufferContainer.m_VertArrayId);
+
+		// all buffer objects can deleted automatically, so the program doesn't need to deal with them (e.g. causing crashes because of driver bugs)
+		if(DeleteBOs && VertBufferId != -1)
 		{
+			DestroySpareContainer(VertBufferId);
 			glDeleteBuffers(1, &m_vBufferObjectIndices[VertBufferId]);
+			m_vBufferObjectSizes[VertBufferId] = 0;
 		}
 	}
 
-	BufferContainer.m_LastIndexBufferBound = 0;
-	BufferContainer.m_ContainerInfo.m_vAttributes.clear();
+	BufferContainer = SBufferContainer();
+	BufferContainer.m_ContainerInfo.m_Stride = 0;
+	BufferContainer.m_ContainerInfo.m_VertBufferBindingIndex = -1;
 }
 
 void CCommandProcessorFragment_OpenGL3_3::AppendIndices(unsigned int NewIndicesCount)
@@ -890,8 +972,7 @@ void CCommandProcessorFragment_OpenGL3_3::AppendIndices(unsigned int NewIndicesC
 	}
 
 	glBindBuffer(GL_COPY_READ_BUFFER, m_QuadDrawIndexBufferId);
-	GLuint NewIndexBufferId;
-	glGenBuffers(1, &NewIndexBufferId);
+	const GLuint NewIndexBufferId = NewBufferId();
 	glBindBuffer(BUFFER_INIT_INDEX_TARGET, NewIndexBufferId);
 	constexpr GLsizeiptr Size = sizeof(unsigned int);
 	glBufferData(BUFFER_INIT_INDEX_TARGET, (GLsizeiptr)NewIndicesCount * Size, nullptr, GL_STATIC_DRAW);
@@ -908,6 +989,13 @@ void CCommandProcessorFragment_OpenGL3_3::AppendIndices(unsigned int NewIndicesC
 	{
 		BufferContainer.m_LastIndexBufferBound = 0;
 	}
+	for(auto &BufferContainer : m_vBufferObjectContainers)
+		BufferContainer.m_LastIndexBufferBound = 0;
+	for(auto &vSpareBuffers : m_avSpareBuffers)
+	{
+		for(auto &Spare : vSpareBuffers)
+			Spare.m_Container.m_LastIndexBufferBound = 0;
+	}
 
 	m_CurrentIndicesInBuffer = NewIndicesCount;
 	delete[] pIndices;
@@ -921,15 +1009,42 @@ void CCommandProcessorFragment_OpenGL3_3::Cmd_CreateBufferObject(const CCommandB
 	if((size_t)Index >= m_vBufferObjectIndices.size())
 	{
 		m_vBufferObjectIndices.resize(Index + 1, 0);
+		m_vBufferObjectSizes.resize(Index + 1, 0);
+		m_vBufferObjectContainers.resize(Index + 1);
 	}
 
-	GLuint VertBufferId = 0;
-
-	glGenBuffers(1, &VertBufferId);
-	glBindBuffer(BUFFER_INIT_VERTEX_TARGET, VertBufferId);
-	glBufferData(BUFFER_INIT_VERTEX_TARGET, (GLsizeiptr)(pCommand->m_DataSize), pUploadData, GL_STATIC_DRAW);
-
-	m_vBufferObjectIndices[Index] = VertBufferId;
+	size_t Size = pCommand->m_DataSize;
+	int SizeBits = 0;
+	while(SizeBits <= MAX_SPARE_SIZE_BITS && ((size_t)1 << SizeBits) < Size)
+		++SizeBits;
+	if(SizeBits <= MAX_SPARE_SIZE_BITS && Size > 0)
+	{
+		// small: a used one, or one that can be used again
+		Size = (size_t)1 << SizeBits;
+		auto &vSpareBuffers = m_avSpareBuffers[SizeBits];
+		if(!vSpareBuffers.empty() && m_NumCommandBuffers - vSpareBuffers.front().m_LastUse >= SPARE_REST)
+		{
+			m_vBufferObjectIndices[Index] = vSpareBuffers.front().m_BufferId;
+			m_vBufferObjectContainers[Index] = std::move(vSpareBuffers.front().m_Container);
+			vSpareBuffers.pop_front();
+			glBindBuffer(BUFFER_INIT_VERTEX_TARGET, m_vBufferObjectIndices[Index]);
+		}
+		else
+		{
+			m_vBufferObjectIndices[Index] = NewBufferId();
+			glBindBuffer(BUFFER_INIT_VERTEX_TARGET, m_vBufferObjectIndices[Index]);
+			glBufferData(BUFFER_INIT_VERTEX_TARGET, (GLsizeiptr)Size, nullptr, GL_DYNAMIC_DRAW);
+		}
+		if(pUploadData)
+			glBufferSubData(BUFFER_INIT_VERTEX_TARGET, 0, (GLsizeiptr)(pCommand->m_DataSize), pUploadData);
+	}
+	else
+	{
+		m_vBufferObjectIndices[Index] = NewBufferId();
+		glBindBuffer(BUFFER_INIT_VERTEX_TARGET, m_vBufferObjectIndices[Index]);
+		glBufferData(BUFFER_INIT_VERTEX_TARGET, (GLsizeiptr)(pCommand->m_DataSize), pUploadData, GL_STATIC_DRAW);
+	}
+	m_vBufferObjectSizes[Index] = Size;
 
 	if(pCommand->m_DeletePointer)
 		free(pUploadData);
@@ -942,6 +1057,7 @@ void CCommandProcessorFragment_OpenGL3_3::Cmd_RecreateBufferObject(const CComman
 
 	glBindBuffer(BUFFER_INIT_VERTEX_TARGET, m_vBufferObjectIndices[Index]);
 	glBufferData(BUFFER_INIT_VERTEX_TARGET, (GLsizeiptr)(pCommand->m_DataSize), pUploadData, GL_STATIC_DRAW);
+	m_vBufferObjectSizes[Index] = pCommand->m_DataSize;
 
 	if(pCommand->m_DeletePointer)
 		free(pUploadData);
@@ -973,7 +1089,9 @@ void CCommandProcessorFragment_OpenGL3_3::Cmd_DeleteBufferObject(const CCommandB
 {
 	int Index = pCommand->m_BufferIndex;
 
+	DestroySpareContainer(Index);
 	glDeleteBuffers(1, &m_vBufferObjectIndices[Index]);
+	m_vBufferObjectSizes[Index] = 0;
 }
 
 void CCommandProcessorFragment_OpenGL3_3::Cmd_CreateBufferContainer(const CCommandBuffer::SCommand_CreateBufferContainer *pCommand)
@@ -989,10 +1107,34 @@ void CCommandProcessorFragment_OpenGL3_3::Cmd_CreateBufferContainer(const CComma
 	}
 
 	SBufferContainer &BufferContainer = m_vBufferContainers[Index];
-	glGenVertexArrays(1, &BufferContainer.m_VertArrayId);
+
+	// the vertex array this buffer had before is most likely the same
+	SBufferContainer &Spare = m_vBufferObjectContainers[pCommand->m_VertBufferBindingIndex];
+	if(Spare.m_VertArrayId != 0)
+	{
+		const auto &vAttributes = Spare.m_ContainerInfo.m_vAttributes;
+		bool Same = Spare.m_ContainerInfo.m_Stride == pCommand->m_Stride && vAttributes.size() == pCommand->m_AttrCount;
+		for(size_t i = 0; Same && i < vAttributes.size(); ++i)
+		{
+			const SBufferContainerInfo::SAttribute &Attr = pCommand->m_pAttributes[i];
+			Same = vAttributes[i].m_DataTypeCount == Attr.m_DataTypeCount && vAttributes[i].m_Type == Attr.m_Type && vAttributes[i].m_Normalized == Attr.m_Normalized &&
+			       vAttributes[i].m_pOffset == Attr.m_pOffset && vAttributes[i].m_FuncType == Attr.m_FuncType;
+		}
+		if(Same)
+		{
+			BufferContainer = std::move(Spare);
+			BufferContainer.m_ContainerInfo.m_VertBufferBindingIndex = pCommand->m_VertBufferBindingIndex;
+			Spare = SBufferContainer();
+			return;
+		}
+		DestroySpareContainer(pCommand->m_VertBufferBindingIndex);
+	}
+
+	BufferContainer.m_VertArrayId = NewVertArrayId();
 	glBindVertexArray(BufferContainer.m_VertArrayId);
 
 	BufferContainer.m_LastIndexBufferBound = 0;
+	BufferContainer.m_ContainerInfo.m_vAttributes.clear();
 
 	for(size_t i = 0; i < pCommand->m_AttrCount; ++i)
 	{

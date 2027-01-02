@@ -74,6 +74,10 @@ protected:
 	EBlendMode m_LastBlendMode; // avoid all possible opengl state changes
 	bool m_LastClipEnable;
 
+	// Freedom: consecutive Cmd_Render mostly share the state, only the differences are sent then
+	bool m_StateKnown = false;
+	CCommandBuffer::SState m_LastState;
+
 	int m_OpenGLTextureLodBIAS;
 
 	bool m_IsOpenGLES;
@@ -94,7 +98,7 @@ protected:
 	void TextureCreate(int Slot, int Width, int Height, int GLFormat, int GLStoreFormat, int Flags, uint8_t *pTexData);
 
 	virtual bool Cmd_Init(const SCommand_Init *pCommand);
-	virtual void Cmd_Shutdown(const SCommand_Shutdown *pCommand) {}
+	virtual void Cmd_Shutdown(const SCommand_Shutdown *pCommand) { DestroyFrameReads(); }
 	virtual void Cmd_Texture_Destroy(const CCommandBuffer::SCommand_Texture_Destroy *pCommand);
 	virtual void Cmd_Texture_Create(const CCommandBuffer::SCommand_Texture_Create *pCommand);
 	virtual void Cmd_TextTexture_Update(const CCommandBuffer::SCommand_TextTexture_Update *pCommand);
@@ -105,6 +109,42 @@ protected:
 	virtual void Cmd_RenderTex3D(const CCommandBuffer::SCommand_RenderTex3D *pCommand) { dbg_assert_failed("Call of unsupported Cmd_RenderTex3D"); }
 	virtual void Cmd_ReadPixel(const CCommandBuffer::SCommand_TrySwapAndReadPixel *pCommand);
 	virtual void Cmd_Screenshot(const CCommandBuffer::SCommand_TrySwapAndScreenshot *pCommand);
+
+	// Freedom: copies of the frame (motion blur) and pictures for the clips
+	void Cmd_CopyFrame(const CCommandBuffer::SCommand_CopyFrame *pCommand);
+	void Cmd_ReadFrame(const CCommandBuffer::SCommand_ReadFrame *pCommand);
+	void DestroyFrameReads();
+	struct SFrameRead
+	{
+		TWGLuint m_Pbo = 0;
+		int m_Width = 0;
+		int m_Height = 0;
+		bool m_Drawn = false; // it is in m_FrameReadFbo, but not on its way yet
+		bool m_Pending = false;
+		uint64_t m_Number = 0;
+		IGraphics::IFrameSink *m_pSink = nullptr;
+		int64_t m_Time = 0;
+		uint64_t m_CommandBuffer = 0; // it was asked for in this one
+		const uint8_t *m_pMapped = nullptr; // with OpenGL 4.4 it is mapped all the time
+		void *m_pFence = nullptr;
+		IGraphics::IFrameSink::CInUse m_pInUse = std::make_shared<std::atomic<bool>>(false);
+	};
+	void StartFrameReads();
+	bool DeliverFrameRead(SFrameRead &Read, bool Wait);
+	void DestroyFrameRead(SFrameRead &Read);
+	static constexpr int NUM_FRAME_READS = 8;
+	SFrameRead m_aFrameReads[NUM_FRAME_READS];
+	uint64_t m_NumFrameReads = 0;
+	uint64_t m_NumCommandBuffers = 0;
+	int m_FrameSamples = -1;
+	TWGLuint m_FrameReadFbo = 0;
+	TWGLuint m_FrameReadRbo = 0;
+	TWGLuint m_FrameResolveFbo = 0; // multisampling: a copy of the same size first
+	TWGLuint m_FrameResolveRbo = 0;
+	int m_FrameReadWidth = 0;
+	int m_FrameReadHeight = 0;
+	int m_FrameResolveWidth = 0;
+	int m_FrameResolveHeight = 0;
 
 	virtual void Cmd_Update_Viewport(const CCommandBuffer::SCommand_Update_Viewport *pCommand);
 
@@ -130,6 +170,7 @@ protected:
 public:
 	CCommandProcessorFragment_OpenGL();
 
+	void StartCommands(size_t CommandCount, size_t EstimatedRenderCallCount) override;
 	ERunCommandReturnTypes RunCommand(const CCommandBuffer::SCommand *pBaseCommand) override;
 };
 

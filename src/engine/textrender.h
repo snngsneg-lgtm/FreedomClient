@@ -244,6 +244,8 @@ public:
 	virtual STextBoundingBox TextBoundingBox(float Size, const char *pText, int StrLength = -1, float LineWidth = -1.0f, float LineSpacing = 0.0f, int Flags = 0) = 0;
 
 	virtual ColorRGBA GetTextColor() const = 0;
+	// Freedom: all gray and white text made from now on gets this color, GetTextColor stays the same
+	virtual void SetTint(ColorRGBA Color) = 0;
 	virtual ColorRGBA GetTextOutlineColor() const = 0;
 	virtual ColorRGBA GetTextSelectionColor() const = 0;
 

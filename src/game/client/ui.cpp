@@ -536,6 +536,7 @@ void CUi::UpdateClipping()
 	if(IsClipped())
 	{
 		const CUIRect *pRect = ClipArea();
+		CUIRect::SetVisiblePart(pRect, Screen()); // Freedom
 		const float XScale = Graphics()->ScreenWidth() / Screen()->w;
 		const float YScale = Graphics()->ScreenHeight() / Screen()->h;
 
@@ -547,6 +548,7 @@ void CUi::UpdateClipping()
 	}
 	else
 	{
+		CUIRect::SetVisiblePart(nullptr, nullptr);
 		Graphics()->ClipDisable();
 	}
 }
@@ -839,6 +841,10 @@ vec2 CUi::CalcAlignedCursorPos(const CUIRect *pRect, vec2 TextSize, int Align, c
 
 CLabelResult CUi::DoLabel(const CUIRect *pRect, const char *pText, float Size, int Align, const SLabelProperties &LabelProps) const
 {
+	// Freedom: a single line that is scrolled out of sight
+	if(IsClipped() && LabelProps.m_MaxWidth < 0.0f && pRect->IsOutOfSight(Size * 2.0f) && str_find(pText, "\n") == nullptr)
+		return CLabelResult{.m_Truncated = false};
+
 	const int Flags = GetFlagsForLabelProperties(LabelProps, nullptr);
 	const SCursorAndBoundingBox TextBounds = CalcFontSizeCursorHeightAndBoundingBox(TextRender(), pText, Flags, Size, pRect->w, LabelProps);
 	const vec2 CursorPos = CalcAlignedCursorPos(pRect, TextBounds.m_TextSize, Align, TextBounds.m_LineCount == 1 ? &TextBounds.m_BiggestCharacterHeight : nullptr);

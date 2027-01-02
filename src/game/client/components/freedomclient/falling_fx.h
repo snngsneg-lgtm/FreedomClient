@@ -82,6 +82,8 @@ private:
 	IGraphics::CTextureHandle m_SoftFlakeTexture;
 	void Splash(vec2 Pos, vec2 Vel);
 	float m_Time = 0.0f;
+	float m_Scale = 1.0f; // fc_fx_size
+	void UpdateScale();
 
 	void Spawn(int Kind, float Left, float Right, float YMin, float YMax);
 	// the camera moved: the newly seen part of the picture gets its share at once
